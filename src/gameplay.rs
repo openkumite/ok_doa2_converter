@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input"}: the executable's command lists (0x5AF398 in SLUS_200.71), the
-//!                          set chooser's tables (`INPUT_TABLES`) and
+//! gameplay/common.json     {"commands", "scripts", "input", "fight"}: the executable's command lists (0x5AF398 in
+//!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
 //! ```
 //!
@@ -16,6 +16,12 @@
 //!   5 crouching hit, 7 crouching guard), `r14`/`r16` u16, `hold` the hold class (0 high P, 1 high K, 2 mid P, 3 mid
 //!   K, 4 low P, 5 low K; negative = no hold), `level` (low 2 bits: 1 high, 2 mid, 3 low), `b1b`, `r1c` u16, `r1e`
 //!   5 bytes, `damage`.
+//! - [4]: 32-byte records per attack index (the action record's byte 4, as [2]); `attack_turns` their byte 1 for the
+//!   indexes 0..255 (the game reads on past the section's few records): 1 = an action of state 0xE turns to the
+//!   camera's way (0x2C8D70, 0x2C9700).
+//! - [8] `actions_b`: 16-byte records of the actions below 0x1E and from 0x25D (index action - 0x23F) that 0x2C0490
+//!   reads (byte 3 the state, 4, 0xC); the actions 0x1E..0x25C have theirs in the executable (common.json
+//!   "fight"."actions").
 //! - [19] `hit_parts`: per attack part a list of `[slot, b1, joint]` (0x291DC0; the 15 hit spheres).
 //! - [25] `down_time`, [26] `down_time_thrown`, [29] `down_time_foe`: `[action, frames]` pairs to 0xFFFF that 0x202BF8
 //!   reads when a player goes down: own [25] by the action before ([64DD40]); the foe's [26] by the foe's throw
@@ -41,6 +47,80 @@ const COMMON_SETS: u32 = 34;
 const INPUT_TABLES: [(&str, [u32; 9]); 1] =
     [("SLUS_200.71", [0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8, 0x3B5280])];
 const CHARACTERS: u32 = 26;
+
+/// The executable's tables the action state machines 0x2C8BB0 read, per release (SLUS_200.71; doa2core RE.md "The
+/// action state machines"): (executable, the common action records 0x5AF458 (actions 0x1E..0x25C, 16 bytes), the 23
+/// tests of 0x2BDED8 ({u8 character (0xFF any), u8 state, u16 action} lists; 0 = none), the per-character distance
+/// lists 0x5A81D0 of 0x2C0B50, the move-end actions 0x5B1A18 of 0x2BDAD0, its index remap 0x5AC080 (0x2C4640), the
+/// actions 0x5ABFF8 of 0x2C46A0).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+type FightTables = (&'static str, u32, [u32; 23], u32, u32, u32, u32);
+const FIGHT_TABLES: [FightTables; 1] = [(
+    "SLUS_200.71",
+    0x5AF458,
+    [
+        0x5A8398, 0x5A83D8, 0x5A8300, 0x5A8340, 0x5A8370, 0x5A8428, 0x5A8440, 0x5A8518, 0x5A8530, 0x5ABF58, 0x5ABF88,
+        0x5ABFD0, 0x5A8398, 0, 0x5AC5A8, 0x5AC2A0, 0x5AC2E0, 0x5AC2F8, 0x5ABE90, 0, 0x5AC5B0, 0x5AC5C8, 0x5AC3C8,
+    ],
+    0x5A81D0,
+    0x5B1A18,
+    0x5AC080,
+    0x5ABFF8,
+)];
+/// The common action records (0x1E..0x25C) and the move-end table's entries (the game writes past entry 251).
+const COMMON_ACTIONS: u32 = 0x23F;
+const MOVE_ENDS: u32 = 252;
+
+/// The action state machines' tables as JSON (`FIGHT_TABLES`).
+fn fight_tables(e: &Exe, t: &FightTables) -> Option<Value> {
+    let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
+    let f32at = |a: u32| Some(f32::from_bits(e.u32(a)?));
+    let actions = (0..COMMON_ACTIONS)
+        .map(|i| (0..16).map(|k| e.byte(t.1 + 16 * i + k)).collect::<Option<Vec<u8>>>())
+        .collect::<Option<Vec<_>>>()?;
+    let tests = t.2.iter().map(|&a| {
+        let mut v = Vec::new();
+        if a != 0 {
+            for i in 0..256 {
+                let p = a + 4 * i;
+                if u16at(p + 2)? == 0xFFFF {
+                    break;
+                }
+                v.push(json!([e.byte(p)?, e.byte(p + 1)?, u16at(p + 2)?]));
+            }
+        }
+        Some(v)
+    });
+    let near = (0..CHARACTERS).map(|c| {
+        let p = e.u32(t.3 + 4 * c)?;
+        let mut v = Vec::new();
+        // 0x2C0B50 reads at most 21 entries
+        for i in 0..21 {
+            let q = p + 12 * i;
+            if p == 0 || u16at(q)? == 0xFFFF {
+                break;
+            }
+            v.push(json!([u16at(q)?, f32at(q + 4)?, f32at(q + 8)?]));
+        }
+        Some(v)
+    });
+    let mut remap = Vec::new();
+    for i in 0..128 {
+        let (a, b) = (e.byte(t.5 + 2 * i)?, e.byte(t.5 + 2 * i + 1)?);
+        if a == 0xFF {
+            break;
+        }
+        remap.push([a, b]);
+    }
+    Some(json!({
+        "actions": actions,
+        "state_tests": tests.collect::<Option<Vec<_>>>()?,
+        "near": near.collect::<Option<Vec<_>>>()?,
+        "move_ends": (0..MOVE_ENDS).map(|i| Some([u16at(t.4 + 4 * i)?, u16at(t.4 + 4 * i + 2)?])).collect::<Option<Vec<_>>>()?,
+        "move_end_remap": remap,
+        "keep_hit": u16_list(e, t.6)?,
+    }))
+}
 
 /// A 0xFFFF-terminated u16 list at `a` (at most 256).
 fn u16_list(e: &Exe, a: u32) -> Option<Vec<u16>> {
@@ -256,6 +336,8 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "commands": commands(d, recs(h[1], 4).map(|q| d.u32(q)).collect::<Option<Vec<_>>>()?.into_iter())?,
         "attacks": attacks,
         "hit_parts": hit_parts,
+        "attack_turns": (0..256).map(|i| d.byte(h[4] + 32 * i + 1).unwrap_or(0)).collect::<Vec<_>>(),
+        "actions_b": recs(h[8], 16).map(|p| d.get(p as usize..p as usize + 16)).collect::<Option<Vec<_>>>()?,
         "scripts": scripts(d, h[21], 1024, end(h[21]))?,
         "frames": recs(h[20], 12)
             .map(|p| (0..6).map(|i| Some(u16::from_le_bytes([d.byte(p + 2 * i)?, d.byte(p + 2 * i + 1)?]))).collect())
@@ -302,9 +384,14 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the set chooser's tables do not parse")?,
         None => Value::Null,
     };
+    let fight = match FIGHT_TABLES.iter().find(|c| c.0 == boot) {
+        Some(t) => fight_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the action state machines' tables do not parse")?,
+        None => Value::Null,
+    };
     std::fs::write(
         dir.join("common.json"),
-        serde_json::to_vec(&json!({"commands": lists, "scripts": cm_scripts, "input": input}))?,
+        serde_json::to_vec(&json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight}))?,
     )?;
     Ok(names)
 }

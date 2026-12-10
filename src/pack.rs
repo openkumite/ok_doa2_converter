@@ -220,6 +220,12 @@ mod tests {
         assert!(
             g("common")["commands"][20].as_array().unwrap().contains(&serde_json::json!([[2, 2], [0x1F, 0, 0x84]]))
         );
+        // the action state machines' tables (RE.md "The action state machines"; lockstepped in kumite_doa2)
+        let f = &g("common")["fight"];
+        assert_eq!(f["actions"].as_array().map(Vec::len), Some(0x23F));
+        assert_eq!(f["state_tests"].as_array().map(Vec::len), Some(23));
+        assert_eq!(f["move_ends"][2], serde_json::json!([0, 2]));
+        assert_eq!((k["attack_turns"][0].as_u64(), k["actions_b"].as_array().map(Vec::len)), (Some(1), Some(64)));
         assert_eq!(m["gameplay"].as_array().map(Vec::len), Some(14));
         assert!(!out.join(".work").exists());
         std::fs::remove_dir_all(&out).unwrap();
