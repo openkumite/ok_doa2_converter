@@ -339,9 +339,10 @@ pub struct Cpu {
     /// loads and stores (offset | 1 << 31) in LO..HI counted by (pc, offset) (`doa2conv game --watch`)
     pub watch: Option<(u32, u32)>,
     pub reads: FxMap<(u32, u32), u32>,
-    /// each run of a pc of `trace.0`: the pc and registers `trace.1` (`doa2conv game --trace`)
-    pub trace: Option<(crate::FxSet<u32>, Vec<usize>)>,
-    pub traced: Vec<Vec<u32>>,
+    /// each run of a pc of `trace.0`: the pc, registers `trace.1` and RAM bytes `trace.2` (address, count) as hex
+    /// (`doa2conv game --trace`)
+    pub trace: Option<(crate::FxSet<u32>, Vec<usize>, Vec<(u32, u32)>)>,
+    pub traced: Vec<String>,
 }
 
 impl Cpu {
@@ -773,10 +774,11 @@ impl Cpu {
 
     #[inline(always)]
     pub fn exec(&mut self, pc: u32, i: Ins) -> Flow {
-        if let Some((at, regs)) = &self.trace {
+        if let Some((at, regs, ram)) = &self.trace {
             if at.contains(&pc) {
-                let v = std::iter::once(pc).chain(regs.iter().map(|&k| self.r[k] as u32)).collect();
-                self.traced.push(v);
+                let mut v: Vec<String> = std::iter::once(pc).chain(regs.iter().map(|&k| self.r[k] as u32)).map(|v| format!("{v:x}")).collect();
+                v.extend(ram.iter().map(|&(a, n)| (0..n).map(|i| format!("{:02x}", self.m.rd8(a.wrapping_add(i)))).collect()));
+                self.traced.push(v.join(" "));
             }
         }
         if let Some((lo, hi)) = self.watch {

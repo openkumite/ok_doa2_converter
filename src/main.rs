@@ -94,7 +94,7 @@ enum Cmd {
         /// count the loads and stores in RAM LO..HI (hex) by pc and offset, printed at the end ("watch|store PC +OFF COUNT")
         #[arg(long, value_parser = parse_range)]
         watch: Option<(u32, u32)>,
-        /// print "trace STEP PC R.." each time a pc runs: --trace PC+PC..:REG,REG (hex pcs, register numbers)
+        /// print "trace STEP PC R.. RAM.." each time a pc runs: --trace PC+PC..:REG,@ADDR.LEN (hex pcs, register numbers, RAM bytes as hex)
         #[arg(long)]
         trace: Option<String>,
         /// print "peek STEP HEX.." after each frame: RAM bytes at ADDR (hex), LEN of them (default 4); repeatable
