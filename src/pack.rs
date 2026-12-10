@@ -238,6 +238,12 @@ mod tests {
             (s["voices"][0].as_i64(), s["flags_4d"][1].as_u64(), s["sounds_3f"][0][0].as_u64()),
             (Some(0x2F03), Some(1), Some(0x1100))
         );
+        // the motion set 0x28D820's (RE.md "Session 8")
+        assert_eq!(
+            (s["start_hit_parts"][0][0].as_i64(), s["start_waits"][2][0].as_i64(), s["action_2c6088"][5].as_u64()),
+            (Some(28), Some(7), Some(393))
+        );
+        assert_eq!((s["turns_a4"][0].as_u64(), s["slow_frames"][8].as_u64()), (Some(0x8000), Some(5)));
         assert_eq!(m["gameplay"].as_array().map(Vec::len), Some(14));
         assert!(!out.join(".work").exists());
         std::fs::remove_dir_all(&out).unwrap();

@@ -77,13 +77,23 @@ const FIGHT_TABLES: [FightTables; 1] = [(
 /// script interpreter"): (executable, the hit-part lists of op 0x20 (0x52D5D0, 67 pointers, 0x291E80) and of op 0x34
 /// (0x52D750, 12, 0x292630), per character the sound lists of ops 0x52 / 0x51 (0x52EDD0 / 0x52EEE0: pointers to 5 u16,
 /// 0x28EFF0 / 0x28F070), the sound ids of op 0x3F (0x52F1E0: 3 u32) and op 0x58 (0x52F310: 6 u32), the flags of op 0x4D
-/// (0x52F1A0: a byte), the voices of ops 0x42 / 0x5E (0x52F568: s16)).
+/// (0x52F1A0: a byte), the voices of ops 0x42 / 0x5E (0x52F568: s16)); and the motion set 0x28D820's: per character
+/// the hit-part list 0x291BF0 starts a move with (four s8 tables 0x20 apart from 0x52CD68: neutral, the others, state
+/// 0xD 0x40..0x67, state 9 at a move end), the turns of state 3 actions 0xA4 / 0xA5 by the action before - 0x40
+/// (0x52F150, 40 u16), per character the slow frames of state 0xA (0x52F578, u8), the frames 0x28F4B0 counts down by
+/// (action before, action) below 0x12 (0x52F598: 18 rows of 20 s8) and per character the action 0x2C6088 reads
+/// (0x5AB710: 8-byte records, u16 + 2).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const SCRIPT_TABLES: [(&str, [u32; 8]); 1] =
-    [("SLUS_200.71", [0x52D5D0, 0x52D750, 0x52EDD0, 0x52EEE0, 0x52F1E0, 0x52F310, 0x52F1A0, 0x52F568])];
+const SCRIPT_TABLES: [(&str, [u32; 13]); 1] = [(
+    "SLUS_200.71",
+    [
+        0x52D5D0, 0x52D750, 0x52EDD0, 0x52EEE0, 0x52F1E0, 0x52F310, 0x52F1A0, 0x52F568, 0x52CD68, 0x52F150, 0x52F578,
+        0x52F598, 0x5AB710,
+    ],
+)];
 
 /// The script interpreter's tables as JSON (`SCRIPT_TABLES`).
-fn script_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
+fn script_tables(e: &Exe, t: [u32; 13]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     // [slot, b0, b1] triples to slot 0xFF (0x291E80)
     let parts = |a: u32, n: u32| {
@@ -119,6 +129,15 @@ fn script_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
         "sounds_58": u32s(t[5], 6)?,
         "flags_4d": (0..CHARACTERS).map(|c| e.byte(t[6] + c)).collect::<Option<Vec<_>>>()?,
         "voices": (0..8).map(|i| Some(u16at(t[7] + 2 * i)? as i16)).collect::<Option<Vec<_>>>()?,
+        "start_hit_parts": (0..4)
+            .map(|k| (0..CHARACTERS).map(|c| Some(e.byte(t[8] + 0x20 * k + c)? as i8)).collect::<Option<Vec<_>>>())
+            .collect::<Option<Vec<_>>>()?,
+        "turns_a4": (0..40).map(|i| u16at(t[9] + 2 * i)).collect::<Option<Vec<_>>>()?,
+        "slow_frames": (0..CHARACTERS).map(|c| e.byte(t[10] + c)).collect::<Option<Vec<_>>>()?,
+        "start_waits": (0..18)
+            .map(|r| (0..18).map(|c| Some(e.byte(t[11] + 20 * r + c)? as i8)).collect::<Option<Vec<_>>>())
+            .collect::<Option<Vec<_>>>()?,
+        "action_2c6088": (0..CHARACTERS).map(|c| u16at(t[12] + 8 * c + 2)).collect::<Option<Vec<_>>>()?,
     }))
 }
 
