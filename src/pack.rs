@@ -228,6 +228,16 @@ mod tests {
         assert_eq!((k["attack_turns"][0].as_u64(), k["actions_b"].as_array().map(Vec::len)), (Some(1), Some(64)));
         assert_eq!((f["turned_moves"][0].as_u64(), f["swaps"].as_array().map(Vec::len)), (Some(8425), Some(18)));
         assert_eq!((k["throw_damage"][0].clone(), k["b32"][14].as_u64()), (serde_json::json!([20]), Some(0)));
+        // the script interpreter's tables (RE.md "The script interpreter")
+        let s = &g("common")["script"];
+        assert_eq!(
+            (s["hit_parts_20"].as_array().map(Vec::len), s["hit_parts_34"].as_array().map(Vec::len)),
+            (Some(67), Some(12))
+        );
+        assert_eq!(
+            (s["voices"][0].as_i64(), s["flags_4d"][1].as_u64(), s["sounds_3f"][0][0].as_u64()),
+            (Some(0x2F03), Some(1), Some(0x1100))
+        );
         assert_eq!(m["gameplay"].as_array().map(Vec::len), Some(14));
         assert!(!out.join(".work").exists());
         std::fs::remove_dir_all(&out).unwrap();

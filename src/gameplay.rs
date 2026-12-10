@@ -2,8 +2,9 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight"}: the executable's command lists (0x5AF398 in
-//!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`) and
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script"}: the executable's command lists (0x5AF398 in
+//!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
+//!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
 //! ```
 //!
@@ -72,6 +73,55 @@ const FIGHT_TABLES: [FightTables; 1] = [(
     0x5ABFF8,
     [0x52F0C8, 0x5AC088, 0x5AC0A8, 0x5AC060],
 )];
+/// The executable's tables the script interpreter 0x28FD38 reads, per release (SLUS_200.71; doa2core RE.md "The
+/// script interpreter"): (executable, the hit-part lists of op 0x20 (0x52D5D0, 67 pointers, 0x291E80) and of op 0x34
+/// (0x52D750, 12, 0x292630), per character the sound lists of ops 0x52 / 0x51 (0x52EDD0 / 0x52EEE0: pointers to 5 u16,
+/// 0x28EFF0 / 0x28F070), the sound ids of op 0x3F (0x52F1E0: 3 u32) and op 0x58 (0x52F310: 6 u32), the flags of op 0x4D
+/// (0x52F1A0: a byte), the voices of ops 0x42 / 0x5E (0x52F568: s16)).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+const SCRIPT_TABLES: [(&str, [u32; 8]); 1] =
+    [("SLUS_200.71", [0x52D5D0, 0x52D750, 0x52EDD0, 0x52EEE0, 0x52F1E0, 0x52F310, 0x52F1A0, 0x52F568])];
+
+/// The script interpreter's tables as JSON (`SCRIPT_TABLES`).
+fn script_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
+    let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
+    // [slot, b0, b1] triples to slot 0xFF (0x291E80)
+    let parts = |a: u32, n: u32| {
+        (0..n)
+            .map(|i| {
+                let mut p = e.u32(a + 4 * i)?;
+                let mut v = Vec::new();
+                while e.byte(p)? != 0xFF && v.len() < 32 {
+                    v.push([e.byte(p)?, e.byte(p + 1)?, e.byte(p + 2)?]);
+                    p += 3;
+                }
+                Some(v)
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    let by_chr = |a: u32| {
+        (0..CHARACTERS)
+            .map(|c| match e.u32(a + 4 * c)? {
+                0 => Some(Vec::new()),
+                p => (0..5).map(|i| u16at(p + 2 * i)).collect(),
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    let u32s = |a: u32, n: u32| {
+        (0..CHARACTERS).map(|c| (0..n).map(|i| e.u32(a + 4 * (n * c + i))).collect()).collect::<Option<Vec<Vec<u32>>>>()
+    };
+    Some(json!({
+        "hit_parts_20": parts(t[0], 67)?,
+        "hit_parts_34": parts(t[1], 12)?,
+        "sounds_52": by_chr(t[2])?,
+        "sounds_51": by_chr(t[3])?,
+        "sounds_3f": u32s(t[4], 3)?,
+        "sounds_58": u32s(t[5], 6)?,
+        "flags_4d": (0..CHARACTERS).map(|c| e.byte(t[6] + c)).collect::<Option<Vec<_>>>()?,
+        "voices": (0..8).map(|i| Some(u16at(t[7] + 2 * i)? as i16)).collect::<Option<Vec<_>>>()?,
+    }))
+}
+
 /// The common action records (0x1E..0x25C) and the move-end table's entries (the game writes past entry 251).
 const COMMON_ACTIONS: u32 = 0x23F;
 const MOVE_ENDS: u32 = 252;
@@ -421,9 +471,16 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the action state machines' tables do not parse")?,
         None => Value::Null,
     };
+    let script = match SCRIPT_TABLES.iter().find(|c| c.0 == boot) {
+        Some(&(_, t)) => script_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the script interpreter's tables do not parse")?,
+        None => Value::Null,
+    };
     std::fs::write(
         dir.join("common.json"),
-        serde_json::to_vec(&json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight}))?,
+        serde_json::to_vec(
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script}),
+        )?,
     )?;
     Ok(names)
 }
