@@ -216,6 +216,7 @@ mod tests {
         assert_eq!(k["down_time_thrown"], serde_json::json!([[0x172, 200]]));
         assert_eq!(k["down_time_foe"][0], serde_json::json!([0x13E, 0xFFD2]));
         assert_eq!(g("common")["input"]["wake_ups"][39].as_u64(), Some(0x67));
+        assert_eq!(k["frames"][0x84], serde_json::json!([9, 2, 13, 3, 0, 0]));
         assert!(
             g("common")["commands"][20].as_array().unwrap().contains(&serde_json::json!([[2, 2], [0x1F, 0, 0x84]]))
         );

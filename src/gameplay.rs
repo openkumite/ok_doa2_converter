@@ -1,7 +1,7 @@
 //! The fight data of `bin/<fighter>.bin` and the executable as JSON (`assets/gameplay/`, doa2core RE.md "Phase 3"):
 //!
 //! ```text
-//! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "down_time*"}
+//! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
 //! gameplay/common.json     {"commands", "scripts", "input"}: the executable's command lists (0x5AF398 in SLUS_200.71), the
 //!                          set chooser's tables (`INPUT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -20,6 +20,7 @@
 //! - [25] `down_time`, [26] `down_time_thrown`, [29] `down_time_foe`: `[action, frames]` pairs to 0xFFFF that 0x202BF8
 //!   reads when a player goes down: own [25] by the action before ([64DD40]); the foe's [26] by the foe's throw
 //!   ([64DCD0]), [29] added by the action before ([29] goes on past its 0xFFFF with other data).
+//! - [20] `frames`: per action 6 u16 (0x2C0438 / 0x2C07F8 copy them to [64E510..]; Kasumi P 0x84: 9, 2, 13, 3, 0, 0).
 //! - [21] `scripts`: per move id (& 0x3FF, 1024) the script's s16 words, from its start to the next script's (the
 //!   interpreter 0x28FD38 runs them), null when the move has none.
 
@@ -256,6 +257,9 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "attacks": attacks,
         "hit_parts": hit_parts,
         "scripts": scripts(d, h[21], 1024, end(h[21]))?,
+        "frames": recs(h[20], 12)
+            .map(|p| (0..6).map(|i| Some(u16::from_le_bytes([d.byte(p + 2 * i)?, d.byte(p + 2 * i + 1)?]))).collect())
+            .collect::<Option<Vec<Vec<u16>>>>()?,
         "down_time": pairs(25)?,
         "down_time_thrown": pairs(26)?,
         "down_time_foe": pairs(29)?,
