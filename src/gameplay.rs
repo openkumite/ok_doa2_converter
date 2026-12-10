@@ -95,13 +95,33 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 )];
 
 /// The skeleton task 0x2995E8's tables, per release: (executable, per character a pointer to its 23 bone offsets
-/// (0x52ED40: f32 x, y, z, 16 bytes apart; 0x299E48, 0x295A90)).
+/// (0x52ED40: f32 x, y, z, 16 bytes apart; 0x299E48, 0x295A90), the head's per character (0x52FAF8, 16 bytes: a
+/// pointer to its look limits (3 records of 8 s16; 0x296308), a pointer to its eyes' limit polygon (9 points x, y s16;
+/// 0x297010), 0, f32), the look limits when [64EF60] (0x52F980)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const SKELETON_TABLES: [(&str, u32); 1] = [("SLUS_200.71", 0x52ED40)];
+const SKELETON_TABLES: [(&str, [u32; 3]); 1] = [("SLUS_200.71", [0x52ED40, 0x52FAF8, 0x52F980])];
 
 /// The skeleton task's tables as JSON (`SKELETON_TABLES`).
-fn skeleton_tables(e: &Exe, offsets: u32) -> Option<Value> {
+fn skeleton_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
     let f = |a: u32| Some(json!(f32::from_bits(e.u32(a)?)));
+    let s16s = |a: u32, n: u32| {
+        (0..n)
+            .map(|i| Some(i16::from_le_bytes([e.byte(a + 2 * i)?, e.byte(a + 2 * i + 1)?])))
+            .collect::<Option<Vec<_>>>()
+    };
+    let head = (0..CHARACTERS)
+        .map(|c| {
+            let r = t[1] + 16 * c;
+            let (limits, eyes) = (e.u32(r)?, e.u32(r + 4)?);
+            // (character 25 has none: null)
+            if limits == 0 {
+                return Some(Value::Null);
+            }
+            let limits = (0..3).map(|k| s16s(limits + 16 * k, 8)).collect::<Option<Vec<_>>>()?;
+            Some(json!({"limits": limits, "eyes": s16s(eyes, 18)?, "k": f(r + 12)?}))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let offsets = t[0];
     let offsets = (0..CHARACTERS)
         .map(|c| {
             let p = e.u32(offsets + 4 * c)?;
@@ -115,7 +135,7 @@ fn skeleton_tables(e: &Exe, offsets: u32) -> Option<Value> {
                 .map(Value::from)
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(json!({"offsets": offsets}))
+    Some(json!({"offsets": offsets, "head": head, "look_limits_ef60": s16s(t[2], 8)?}))
 }
 
 /// The script interpreter's tables as JSON (`SCRIPT_TABLES`).

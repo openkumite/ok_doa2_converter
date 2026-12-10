@@ -340,7 +340,11 @@ mod tests {
             (Some(28), Some(7), Some(393))
         );
         // the skeleton task's (RE.md "Session 10"): the bone offsets per character, Kasumi's capsules [14] / spheres [16]
-        assert_eq!(g("common")["skeleton"]["offsets"].as_array().map(Vec::len), Some(26));
+        let sk = &g("common")["skeleton"];
+        assert_eq!(sk["offsets"].as_array().map(Vec::len), Some(26));
+        // Kasumi's look limits (pitch -10922..2730, yaw 13653 / -10922, offsets 1820 / -2730, factors 25) and eyes
+        assert_eq!(sk["head"][5]["limits"][0], serde_json::json!([-10922, 2730, 13653, -10922, 1820, -2730, 25, 25]));
+        assert_eq!((sk["head"][5]["eyes"][0].as_i64(), sk["look_limits_ef60"][0].as_i64()), (Some(-2366), Some(-5461)));
         assert_eq!(
             (k["capsules"].as_array().map(Vec::len), k["spheres"].as_array().map(Vec::len)),
             (Some(34), Some(12))
