@@ -1,0 +1,656 @@
+//! Character assembly (spec: docs/formats/character.md, reference: docs/formats/character_ref.py).
+//! Skeleton offsets and per-costume chunk->bone lists live in the game executable; joint and
+//! physics chunks are described by <id>.dat. Bind pose = zero-rotation T-pose, Y up, facing +Z.
+
+use crate::psp;
+use anyhow::{bail, Context, Result};
+use std::collections::HashMap;
+
+pub const NBONES: usize = 23;
+pub const BONE_NAMES: [&str; NBONES] = [
+    "chest", "head", "pelvis", "foot_L", "forearm_L", "hand_L", "thigh_L", "shin_L", "upperarm_L", "foot_R", "forearm_R", "hand_R",
+    "thigh_R", "shin_R", "upperarm_R", "eye_L", "eye_R", "wing1_L", "wing2_L", "wing3_L", "wing1_R", "wing2_R", "wing3_R",
+];
+/// Parent of each bone in the exported hierarchy (None = root).
+pub const PARENT: [Option<usize>; NBONES] = [
+    Some(2), Some(0), None, Some(7), Some(8), Some(4), Some(2), Some(6), Some(0), Some(13), Some(14), Some(10),
+    Some(2), Some(12), Some(0), Some(1), Some(1), Some(0), Some(17), Some(18), Some(0), Some(20), Some(21),
+];
+
+const SKEL_PTR_TABLE_VA: u32 = 0x54BC50;
+const COSTUME_TABLE_VA: u32 = 0x47B210;
+const NO_TABLE_ENTRY: [&str; 1] = ["kas08"];
+
+pub fn char_index(prefix: &str) -> Option<usize> {
+    Some(match prefix {
+        "zac" => 0, "tin" => 1, "jan" => 2, "kte" => 3, "ryu" => 4, "kas" => 5, "gen" => 6, "hik" => 7, "bay" => 8,
+        "bas" => 9, "mam" => 10, "lei" => 12, "aya" => 13, "wba" => 14, "lor" => 16, "tng" => 17, "yti" => 18,
+        "pdg" => 23, "sam" => 24, _ => return None,
+    })
+}
+
+/// Motion file stem for a character prefix (base moveset first, fallback m_ file).
+pub fn motion_files(prefix: &str) -> &'static [&'static str] {
+    match prefix {
+        "zac" => &["zack"], "tin" => &["tina"], "jan" => &["janlee"], "kte" => &["karate"], "ryu" => &["ryu"],
+        "kas" => &["kasumi"], "gen" => &["genfu"], "hik" => &["hika"], "bay" => &["bayman"], "bas" => &["bass"],
+        "mam" => &["m_mama"], "lei" => &["leifan"], "aya" => &["ayane"], "wba" => &["m_wakabs"], "lor" => &["m_loran"],
+        "tng" => &["tengu"], "yti" => &["m_ytina"], "pdg" => &["m_pdog"], "sam" => &["sambo"], _ => &[],
+    }
+}
+
+// ---------------------------------------------------------------- small linear algebra
+pub type V3 = [f64; 3];
+/// Rigid frame: columns x, y, z and origin o. world = x*p.x + y*p.y + z*p.z + o
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub x: V3,
+    pub y: V3,
+    pub z: V3,
+    pub o: V3,
+}
+pub const I3: Frame = Frame { x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0], o: [0.0; 3] };
+
+pub fn add(a: V3, b: V3) -> V3 { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+pub fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+pub fn mul(a: V3, s: f64) -> V3 { [a[0] * s, a[1] * s, a[2] * s] }
+pub fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+pub fn len(a: V3) -> f64 { dot(a, a).sqrt() }
+pub fn norm(a: V3) -> V3 { let l = len(a); if l > 1e-12 { mul(a, 1.0 / l) } else { a } }
+pub fn cross(a: V3, b: V3) -> V3 { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+
+impl Frame {
+    pub fn at(o: V3) -> Frame { Frame { o, ..I3 } }
+    pub fn apply(&self, p: V3) -> V3 { add(add(add(mul(self.x, p[0]), mul(self.y, p[1])), mul(self.z, p[2])), self.o) }
+    pub fn rot(&self, n: V3) -> V3 { add(add(mul(self.x, n[0]), mul(self.y, n[1])), mul(self.z, n[2])) }
+    /// Inverse of a rigid frame.
+    pub fn inv(&self) -> Frame {
+        let (x, y, z) = (self.x, self.y, self.z);
+        let rx = [x[0], y[0], z[0]];
+        let ry = [x[1], y[1], z[1]];
+        let rz = [x[2], y[2], z[2]];
+        let o = [-dot(x, self.o), -dot(y, self.o), -dot(z, self.o)];
+        Frame { x: rx, y: ry, z: rz, o }
+    }
+    /// self * other (apply other first)
+    pub fn then(&self, other: &Frame) -> Frame {
+        Frame { x: self.rot(other.x), y: self.rot(other.y), z: self.rot(other.z), o: self.apply(other.o) }
+    }
+    pub fn mat4_colmajor(&self) -> [f32; 16] {
+        let f = |v: f64| v as f32;
+        [
+            f(self.x[0]), f(self.x[1]), f(self.x[2]), 0.0,
+            f(self.y[0]), f(self.y[1]), f(self.y[2]), 0.0,
+            f(self.z[0]), f(self.z[1]), f(self.z[2]), 0.0,
+            f(self.o[0]), f(self.o[1]), f(self.o[2]), 1.0,
+        ]
+    }
+    /// Rotation part as quaternion [x,y,z,w].
+    pub fn quat(&self) -> [f64; 4] {
+        let (m00, m01, m02) = (self.x[0], self.y[0], self.z[0]);
+        let (m10, m11, m12) = (self.x[1], self.y[1], self.z[1]);
+        let (m20, m21, m22) = (self.x[2], self.y[2], self.z[2]);
+        let tr = m00 + m11 + m22;
+        let q = if tr > 0.0 {
+            let s = (tr + 1.0).sqrt() * 2.0;
+            [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s]
+        } else if m00 > m11 && m00 > m22 {
+            let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
+            [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]
+        } else if m11 > m22 {
+            let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
+            [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s]
+        } else {
+            let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
+            [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]
+        };
+        let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+        [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
+    }
+}
+
+// ---------------------------------------------------------------- executable tables
+pub struct Exe {
+    d: Vec<u8>,
+    segs: Vec<(usize, u32, usize)>,
+}
+
+impl Exe {
+    pub fn load(path: &std::path::Path) -> Result<Self> {
+        let d = std::fs::read(path)?;
+        if d.get(0..4) != Some(b"\x7fELF") {
+            bail!("not an ELF");
+        }
+        let u = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+        let (phoff, phnum) = (u(0x1c) as usize, u16::from_le_bytes([d[0x2c], d[0x2d]]) as usize);
+        let segs = (0..phnum).map(|i| phoff + i * 32).filter(|&p| u(p) == 1).map(|p| (u(p + 4) as usize, u(p + 8), u(p + 16) as usize)).collect();
+        Ok(Self { d, segs })
+    }
+    fn off(&self, va: u32) -> Option<usize> {
+        self.segs.iter().find(|(_, b, s)| va >= *b && va < b + *s as u32).map(|(o, b, _)| o + (va - b) as usize)
+    }
+    fn u32(&self, va: u32) -> Option<u32> {
+        let o = self.off(va)?;
+        Some(u32::from_le_bytes(self.d.get(o..o + 4)?.try_into().ok()?))
+    }
+    fn f32(&self, va: u32) -> Option<f64> {
+        let o = self.off(va)?;
+        Some(f32::from_le_bytes(self.d.get(o..o + 4)?.try_into().ok()?) as f64)
+    }
+    pub fn skeleton_offsets(&self, ch: usize) -> Option<[V3; NBONES]> {
+        let base = self.u32(SKEL_PTR_TABLE_VA + 4 * ch as u32)?;
+        let mut t = [[0.0; 3]; NBONES];
+        for (i, v) in t.iter_mut().enumerate() {
+            let a = base + 16 * i as u32;
+            *v = [self.f32(a)?, self.f32(a + 4)?, self.f32(a + 8)?];
+        }
+        Some(t)
+    }
+    /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
+    pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
+        let pc = self.u32(COSTUME_TABLE_VA + 4 * ch as u32)?;
+        let mut slots = vec![];
+        for k in 0..16 {
+            let pl = self.u32(pc + 4 * k)?;
+            if !(0x3C6000..0x700000).contains(&pl) {
+                break;
+            }
+            slots.push(pl);
+        }
+        slots.sort();
+        let pl = *slots.get(rank)?;
+        if self.u32(pl)? != 0xFF00_0000 {
+            return None;
+        }
+        let mut o = self.off(self.u32(pl + 4)?)?;
+        let mut out: HashMap<u8, Vec<u8>> = [0xFE, 0xFD, 0xFC, 0xFB].iter().map(|&k| (k, vec![])).collect();
+        let mut cur = 0xFE;
+        loop {
+            let b = *self.d.get(o)?;
+            o += 1;
+            if b == 0xFF {
+                break;
+            }
+            if out.contains_key(&b) {
+                cur = b;
+            } else {
+                out.get_mut(&cur)?.push(b);
+            }
+        }
+        Some(out)
+    }
+}
+
+// ---------------------------------------------------------------- .dat
+fn rd32(d: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
+}
+fn rdf(d: &[u8], o: usize) -> Option<f64> {
+    Some(f32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?) as f64)
+}
+
+/// Joint (seam) section: chunk `chunk` is drawn by bone `b1`; listed vertices blend toward `b2`.
+pub struct Joint {
+    pub chunk: usize,
+    pub b1: usize,
+    pub b2: usize,
+    /// (weight out of 16 toward b2, chunk-relative .psp offsets of the vertices sharing it)
+    pub verts: Vec<(u32, Vec<u32>)>,
+    /// fully-weighted ring vertices, in b2's local space
+    pub ring16: Vec<V3>,
+}
+
+/// Joint sections of a .dat (reference: docs/formats/character_ref.py dat_joints).
+/// Weight 16 = fully on b2 (verified: those ring vertices match b2's frame exactly).
+fn dat_joints(dat: &[u8]) -> Vec<Joint> {
+    let mut out = vec![];
+    let Some(mut o) = rd32(dat, 0).map(|x| x as usize) else { return out };
+    let mut prev = 0u32;
+    let mut secs = vec![];
+    while let Some(v) = rd32(dat, o) {
+        if v <= prev || v as usize >= dat.len() {
+            break;
+        }
+        secs.push(v as usize);
+        prev = v;
+        o += 4;
+    }
+    for s in secs {
+        let h = s + 0x10;
+        let (Some(off_idx), Some(off_mat), Some(packed)) = (rd32(dat, h), rd32(dat, h + 4), rd32(dat, h + 8)) else { continue };
+        let (chunk, b1, b2) = ((packed & 0xff) as usize, ((packed >> 8) & 0xff) as usize, ((packed >> 16) & 0xff) as usize);
+        let ring_start = off_mat as usize + 0x10 + 0xa0;
+        let ring_end = off_idx as usize + 0x10;
+        if ring_end < ring_start || ring_end > dat.len() {
+            out.push(Joint { chunk, b1, b2, verts: vec![], ring16: vec![] });
+            continue;
+        }
+        let nring = (ring_end - ring_start) / 32;
+        let w = |i: usize| rd32(dat, ring_end + 4 * i);
+        let (mut i, mut vi) = (0usize, 0usize);
+        let mut verts = vec![];
+        let mut ring16 = vec![];
+        'outer: while vi < nring {
+            let Some(weight) = w(i) else { break };
+            i += 1;
+            loop {
+                if vi >= nring { break; }
+                match w(i) { Some(0) | None => break, _ => {} }
+                let mut lst = vec![];
+                while let Some(x) = w(i) {
+                    if x == 0 { break; }
+                    lst.push(x);
+                    i += 1;
+                }
+                if w(i).is_none() { break 'outer; }
+                i += 1;
+                if weight == 16 {
+                    let r = ring_start + 32 * vi;
+                    if let (Some(x), Some(y), Some(z)) = (rdf(dat, r), rdf(dat, r + 4), rdf(dat, r + 8)) {
+                        ring16.push([x, y, z]);
+                    }
+                }
+                verts.push((weight, lst));
+                vi += 1;
+            }
+            i += 1;
+        }
+        out.push(Joint { chunk, b1, b2, verts, ring16 });
+    }
+    out
+}
+
+/// Physics chains of type 1: (bone, node, attach point, segment length, chunk).
+fn dat_physics(dat: &[u8]) -> Vec<(usize, usize, V3, f64, usize)> {
+    let mut out = vec![];
+    let Some(base) = rd32(dat, 4).map(|x| x as usize) else { return out };
+    if base == 0 {
+        return out;
+    }
+    let mut o = base;
+    while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
+        o += 8;
+        let typ = t & 0xff;
+        if typ == 0xff {
+            break;
+        }
+        let r = base + off as usize;
+        if r + 0x70 > dat.len() || typ != 1 {
+            continue;
+        }
+        let (nodes, bone) = (dat[r] as usize, dat[r + 1] as usize);
+        let seg = rdf(dat, r + 4).unwrap_or(0.0);
+        let attach = [rdf(dat, r + 0x20).unwrap_or(0.0), rdf(dat, r + 0x24).unwrap_or(0.0), rdf(dat, r + 0x28).unwrap_or(0.0)];
+        let lp = rd32(dat, r + 0x58).unwrap_or(0) as usize;
+        if lp == 0 {
+            continue;
+        }
+        for i in 0..nodes {
+            let q = base + lp + 2 * i;
+            let Some(b) = dat.get(q..q + 2) else { break };
+            let v = u16::from_le_bytes([b[0], b[1]]);
+            if v == 0 {
+                break;
+            }
+            if v != 0xffff {
+                out.push((bone, i, attach, seg, v as usize));
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- skeleton
+/// World bind frames for the 23 bones (None where the character lacks the bone).
+pub fn bind_skeleton(t: &[V3; NBONES]) -> [Option<Frame>; NBONES] {
+    let mut f: [Option<Frame>; NBONES] = [None; NBONES];
+    f[2] = Some(I3);
+    f[0] = Some(Frame::at(add(f[2].unwrap().o, t[0])));
+    f[1] = Some(Frame::at(add(f[0].unwrap().o, t[1])));
+    f[15] = Some(Frame::at(add(f[1].unwrap().o, t[15])));
+    f[16] = Some(Frame::at(add(f[1].unwrap().o, t[16])));
+    for (up, lo, en, par, pole) in LIMBS {
+        let root = add(f[par].unwrap().o, t[up]);
+        let (l1, l2) = (len(t[lo]), len(t[en]));
+        let z = mul(t[lo], 1.0 / l1.max(1e-9));
+        let y = pole;
+        let x = cross(y, z);
+        f[up] = Some(Frame { x, y, z, o: root });
+        let knee = add(root, mul(z, l1));
+        f[lo] = Some(Frame { x: mul(x, -1.0), y, z: mul(z, -1.0), o: knee });
+        f[en] = Some(Frame::at(add(knee, mul(z, l2))));
+    }
+    for (a, b, c) in [(17, 18, 19), (20, 21, 22)] {
+        if len(t[a]) > 0.0 && t[a][0].abs() < 1.0 {
+            f[a] = Some(Frame::at(add(f[0].unwrap().o, t[a])));
+            f[b] = Some(Frame::at(add(f[a].unwrap().o, t[b])));
+            f[c] = Some(Frame::at(add(f[b].unwrap().o, t[c])));
+        }
+    }
+    f
+}
+
+/// (upper, lower, end, parent, pole) for left leg, right leg, left arm, right arm.
+pub const LIMBS: [(usize, usize, usize, usize, V3); 4] =
+    [(6, 7, 3, 2, [-1.0, 0.0, 0.0]), (12, 13, 9, 2, [1.0, 0.0, 0.0]), (8, 4, 5, 0, [0.0, 1.0, 0.0]), (14, 10, 11, 0, [0.0, 1.0, 0.0])];
+
+// ---------------------------------------------------------------- assembly
+pub struct Part {
+    pub chunk: psp::Chunk,
+    pub bone: usize,
+    /// frame placing the chunk's stored vertices into bind world space
+    pub frame: Frame,
+    /// seam vertices (by .psp file offset) blending toward a second bone: (bone, weight)
+    pub skin: HashMap<u32, (usize, f32)>,
+}
+
+pub struct Model {
+    pub frames: [Option<Frame>; NBONES],
+    pub parts: Vec<Part>,
+    pub skipped: usize,
+    pub height: f64,
+    /// skeleton offsets (input of the pose builder)
+    pub offsets: [V3; NBONES],
+}
+
+pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
+    let cid = cdir.file_name().context("dir")?.to_string_lossy().to_string();
+    let prefix = &cid[..3.min(cid.len())];
+    let ch = char_index(prefix).context("unknown character prefix")?;
+    let pspd = std::fs::read(cdir.join(format!("{cid}.psp")))?;
+    let p = psp::parse(&pspd)?;
+    let dat = std::fs::read(cdir.join(format!("{cid}.dat"))).unwrap_or_default();
+    let t = exe.skeleton_offsets(ch).context("skeleton table")?;
+    let mut frames = bind_skeleton(&t);
+
+    let lists = if NO_TABLE_ENTRY.contains(&cid.as_str()) {
+        None
+    } else {
+        let mut folders: Vec<String> = std::fs::read_dir(cdir.parent().unwrap())?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(prefix) && !NO_TABLE_ENTRY.contains(&n.as_str()))
+            .collect();
+        folders.sort();
+        let rank = folders.iter().position(|f| *f == cid).unwrap_or(0);
+        exe.costume_lists(ch, rank)
+    };
+
+    // chunk -> (bone, frame relative to that bone's bind frame); first assignment wins
+    enum Att {
+        Bone(usize),
+        Phys(usize, usize, V3, f64),
+        Skip,
+    }
+    let mut att: HashMap<usize, Att> = HashMap::new();
+    // Costumes without a part list (kas08) reuse models from sibling costumes (head, hands, feet,
+    // eyes...): match chunks by their bounding sphere and borrow the sibling's bone. Left/right
+    // twins share one model; the first occurrence takes the left bone, as in every list.
+    if lists.is_none() {
+        let key = |sp: [f32; 4]| sp.map(|x| (x * 10000.0).round() as i32);
+        let mut lib: HashMap<[i32; 4], Vec<usize>> = HashMap::new();
+        let mut folders: Vec<String> = std::fs::read_dir(cdir.parent().unwrap())?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(prefix) && !NO_TABLE_ENTRY.contains(&n.as_str()))
+            .collect();
+        folders.sort();
+        for (rank, sib) in folders.iter().enumerate() {
+            let (Some(l), Ok(sd)) = (exe.costume_lists(ch, rank), std::fs::read(cdir.parent().unwrap().join(sib).join(format!("{sib}.psp")))) else { continue };
+            let Ok(sp) = psp::parse(&sd) else { continue };
+            let sphere_of = |k: usize| sp.chunks.iter().find(|c| c.index == k).map(|c| c.sphere);
+            let bones = l[&0xFE].iter().enumerate().map(|(b, &c)| (b, c)).chain(l[&0xFD].iter().enumerate().map(|(j, &c)| (15 + j, c)));
+            for (b, c) in bones {
+                if let Some(s) = sphere_of(c as usize) {
+                    let e = lib.entry(key(s)).or_default();
+                    if !e.contains(&b) {
+                        e.push(b);
+                    }
+                }
+            }
+        }
+        let mut used: std::collections::HashSet<usize> = Default::default();
+        let mut idx: Vec<usize> = p.chunks.iter().map(|c| c.index).collect();
+        idx.dedup();
+        for k in idx {
+            let Some(c) = p.chunks.iter().find(|c| c.index == k) else { continue };
+            if let Some(bs) = lib.get(&key(c.sphere)) {
+                let mut bs = bs.clone();
+                bs.sort();
+                if let Some(&b) = bs.iter().find(|b| !used.contains(b)) {
+                    used.insert(b);
+                    att.insert(k, Att::Bone(b));
+                }
+            }
+        }
+    }
+    if let Some(l) = &lists {
+        for (b, &c) in l[&0xFE].iter().enumerate() {
+            att.entry(c as usize).or_insert(Att::Bone(b));
+        }
+        for (j, &c) in l[&0xFD].iter().enumerate() {
+            att.entry(c as usize).or_insert(Att::Bone(15 + j));
+        }
+    }
+    let joints = dat_joints(&dat);
+    for j in &joints {
+        att.entry(j.chunk).or_insert(Att::Bone(j.b1));
+    }
+    for (bone, node, attach, seg, c) in dat_physics(&dat) {
+        att.entry(c).or_insert(Att::Phys(bone, node, attach, seg));
+    }
+    // A chunk that contains every fully-weighted seam vertex of a joint (in the joint's second
+    // bone's space) is that bone's own rigid part. The costume list only covers bones 0..14,
+    // so this is how Tengu's wing segments are found. Wing chains then continue by chunk order.
+    let mut by_bone: HashMap<usize, usize> = HashMap::new();
+    for j in &joints {
+        if j.ring16.len() < 3 || frames.get(j.b2).copied().flatten().is_none() {
+            continue;
+        }
+        // Candidates are whole chunks (all sub-batches together), nearest chunk number first:
+        // mirrored parts have identical data, so this keeps each side together.
+        let mut cands: Vec<usize> = p.chunks.iter().map(|c| c.index).filter(|k| !att.contains_key(k)).collect();
+        cands.sort();
+        cands.dedup();
+        cands.sort_by_key(|&k| (k as i64 - j.chunk as i64).abs());
+        for k in cands {
+            let hit = j.ring16.iter().all(|r| {
+                p.chunks.iter().filter(|c| c.index == k).any(|c| c.verts.iter().any(|v| (0..3).all(|i| (v.pos[i] as f64 - r[i]).abs() < 1e-3)))
+            });
+            if hit {
+                att.insert(k, Att::Bone(j.b2));
+                by_bone.insert(j.b2, k);
+                break;
+            }
+        }
+    }
+    for (a, b, c) in [(17usize, 18usize, 19usize), (20, 21, 22)] {
+        if let (Some(&ka), Some(&kb)) = (by_bone.get(&a), by_bone.get(&b)) {
+            if kb == ka + 1 && frames[c].is_some() && !att.contains_key(&(kb + 1)) && p.chunks.iter().any(|x| x.index == kb + 1) {
+                att.insert(kb + 1, Att::Bone(c));
+            }
+        }
+    }
+    if let Some(l) = &lists {
+        for &c in l[&0xFC].iter().chain(l[&0xFB].iter()) {
+            att.entry(c as usize).or_insert(Att::Skip); // shadow / effect chunks
+        }
+    }
+
+    // lift so the lowest foot vertex sits on y=0
+    let mut lowest = f64::MAX;
+    for (&k, a) in att.iter() {
+        if let Att::Bone(b @ (3 | 9)) = a {
+            if let Some(fr) = frames[*b] {
+                for pc in p.chunks.iter().filter(|x| x.index == k) {
+                    for v in &pc.verts {
+                        lowest = lowest.min(fr.apply(v.pos.map(|x| x as f64))[1]);
+                    }
+                }
+            }
+        }
+    }
+    let lift = if lowest.is_finite() && lowest != f64::MAX { -lowest } else { 0.0 };
+    for f in frames.iter_mut().flatten() {
+        f.o[1] += lift;
+    }
+
+    let mut parts = vec![];
+    let mut skipped = 0;
+    let mut top = 0.0f64;
+    for c in p.chunks {
+        let placed = match att.get(&c.index) {
+            Some(Att::Bone(b)) => frames.get(*b).copied().flatten().map(|f| (*b, f)),
+            Some(Att::Phys(bone, node, attach, seg)) => frames.get(*bone).copied().flatten().map(|pf| {
+                let o = add(pf.apply(*attach), [0.0, -seg * *node as f64, 0.0]); // rest: hang straight down
+                (*bone, Frame::at(o))
+            }),
+            _ => None,
+        };
+        match placed {
+            Some((bone, frame)) => {
+                for v in &c.verts {
+                    top = top.max(frame.apply(v.pos.map(|x| x as f64))[1]);
+                }
+                let mut skin = HashMap::new();
+                for j in joints.iter().filter(|j| j.chunk == c.index && j.b1 == bone && frames.get(j.b2).copied().flatten().is_some()) {
+                    let base = p.offs.get(j.chunk).copied().unwrap_or(0) as u32;
+                    for (wt, lst) in &j.verts {
+                        for off in lst {
+                            skin.insert(base + off, (j.b2, (*wt as f32 / 16.0).clamp(0.0, 1.0)));
+                        }
+                    }
+                }
+                parts.push(Part { chunk: c, bone, frame, skin });
+            }
+            None => skipped += 1,
+        }
+    }
+    Ok(Model { frames, parts, skipped, height: top, offsets: t })
+}
+
+// ---------------------------------------------------------------- animation baking
+pub struct Pose {
+    /// world frames per bone
+    pub world: [Option<Frame>; NBONES],
+    /// per motion limb (0 R arm, 1 L arm, 2 R leg, 3 L leg): target was out of reach and clamped
+    pub clamped: [bool; 4],
+}
+
+fn rot_x(a: f64) -> Frame {
+    let (s, c) = a.sin_cos();
+    Frame { x: [1.0, 0.0, 0.0], y: [0.0, c, s], z: [0.0, -s, c], o: [0.0; 3] }
+}
+fn rot_y(a: f64) -> Frame {
+    let (s, c) = a.sin_cos();
+    Frame { x: [c, 0.0, -s], y: [0.0, 1.0, 0.0], z: [s, 0.0, c], o: [0.0; 3] }
+}
+fn rot_z(a: f64) -> Frame {
+    let (s, c) = a.sin_cos();
+    Frame { x: [c, s, 0.0], y: [-s, c, 0.0], z: [0.0, 0.0, 1.0], o: [0.0; 3] }
+}
+/// Motion Euler triple (x, y, z) -> Rz * Ry * Rx.
+fn rot_zyx(x: f64, y: f64, z: f64) -> Frame {
+    rot_z(z).then(&rot_y(y)).then(&rot_x(x))
+}
+
+/// IK limbs in game order: (upper, lower, end, parent, joint offset index, side sign).
+/// Motion limb i drives IK limb i [code 0x0029f830]; side -1 negates both IK angles [0x002a2e44].
+const IK_LIMBS: [(usize, usize, usize, usize, usize, f64); 4] =
+    [(14, 10, 11, 0, 14, -1.0), (8, 4, 5, 0, 8, 1.0), (12, 13, 9, 2, 12, -1.0), (6, 7, 3, 2, 6, 1.0)];
+/// Added to |d|^2 before sqrt in the solver [code 0x002a2d04].
+const IK_EPS: f64 = 0.00097;
+
+/// Pose builder reconstructed from the game code (docs/formats/motion.md section 12,
+/// reference docs/formats/pose_ref.py). `t` = 23 skeleton offsets, `s` = 44 motion values.
+/// Positions are in motion space: root y is the absolute pelvis height, the floor is y=0.
+pub fn pose(t: &[V3; NBONES], s: &[f64; crate::motion::NUM_TRACKS], wings: bool) -> Pose {
+    let mut w: [Option<Frame>; NBONES] = [None; NBONES];
+    let body = Frame::at([s[0], s[1], s[2]]);
+    // pelvis = T(root) * R(rotA); chest = pelvis * T(t0) * R(rotB); head = chest * T(t1) * R(rotC)
+    let pelvis = body.then(&rot_zyx(s[3], s[4], s[5]));
+    let chest = pelvis.then(&Frame::at(t[0])).then(&rot_zyx(s[6], s[7], s[8]));
+    let head = chest.then(&Frame::at(t[1])).then(&rot_zyx(s[9], s[10], s[11]));
+    w[2] = Some(pelvis);
+    w[0] = Some(chest);
+    w[1] = Some(head);
+    // eyes follow the head (the game aims them procedurally)
+    w[15] = Some(head.then(&Frame::at(t[15])));
+    w[16] = Some(head.then(&Frame::at(t[16])));
+    if wings {
+        // physics-driven in game; rest offsets from the chest
+        for (a, b, c) in [(17, 18, 19), (20, 21, 22)] {
+            let fa = chest.then(&Frame::at(t[a]));
+            let fb = fa.then(&Frame::at(t[b]));
+            w[a] = Some(fa);
+            w[b] = Some(fb);
+            w[c] = Some(fb.then(&Frame::at(t[c])));
+        }
+    }
+    let mut clamped = [false; 4];
+    for (li, &(up, lo, en, par, j, side)) in IK_LIMBS.iter().enumerate() {
+        // bone lengths: x component for arms, y component for legs
+        let k = if li < 2 { 0 } else { 1 };
+        let (l1, l2) = (t[lo][k].abs(), t[en][k].abs());
+        let reach = l1 + l2;
+        let b = 12 + 8 * li;
+        let mut target = [s[0] + s[b], s[b + 1], s[2] + s[b + 2]];
+        // hinge axis from the two extra angles (character-space spherical direction)
+        let (a1, a2) = (s[b + 6], s[b + 7]);
+        let hinge = [a1.cos() * a2.sin(), -a1.sin(), a1.cos() * a2.cos()];
+        let p0 = w[par].unwrap().apply(t[j]); // shoulder / hip
+        let d = sub(target, p0);
+        let dsq = dot(d, d) + IK_EPS;
+        let dist = dsq.sqrt();
+        let (mut ta, mut tb);
+        if reach < dist {
+            target = add(p0, mul(d, reach / dist));
+            ta = 0.0;
+            tb = 0.0;
+            clamped[li] = true;
+        } else if IK_EPS < dist {
+            let ca = (dsq + l1 * l1 - l2 * l2) / (2.0 * dist * l1);
+            let cb = (dsq + l2 * l2 - l1 * l1) / (2.0 * dist * l2);
+            ta = (1.0 - ca * ca).max(0.0).sqrt().atan2(ca);
+            tb = (1.0 - cb * cb).max(0.0).sqrt().atan2(cb);
+        } else {
+            ta = std::f64::consts::FRAC_PI_2;
+            tb = ta;
+        }
+        if side < 0.0 {
+            ta = -ta;
+            tb = -tb;
+        }
+        let z = norm(d);
+        let y = norm(sub(hinge, mul(z, dot(hinge, z))));
+        let x = cross(y, z);
+        let upper = Frame { x, y, z, o: p0 }.then(&rot_y(ta));
+        let lower = upper.then(&Frame::at([0.0, 0.0, l1])).then(&rot_y(std::f64::consts::PI - ta - tb));
+        // hand / foot: absolute character-space orientation at the target
+        let end = Frame::at(target).then(&rot_zyx(s[b + 3], s[b + 4], s[b + 5]));
+        w[up] = Some(upper);
+        w[lo] = Some(lower);
+        w[en] = Some(end);
+    }
+    Pose { world: w, clamped }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Prints posed frames for cross-checking against docs/formats/pose_ref.py (MOT_FILE + EXE).
+    #[test]
+    fn pose_crosscheck() {
+        let (Ok(mot), Ok(exe)) = (std::env::var("MOT_FILE"), std::env::var("EXE")) else { return };
+        let exe = super::Exe::load(std::path::Path::new(&exe)).unwrap();
+        let t = exe.skeleton_offsets(5).unwrap();
+        let d = std::fs::read(mot).unwrap();
+        for (slot, off) in crate::motion::table(&d, false).iter().take(4) {
+            let m = crate::motion::Motion::parse(&d, *off).unwrap();
+            let p = super::pose(&t, &m.sample(&d, m.frames / 3), false);
+            for b in [2usize, 0, 1, 14, 10, 11, 6, 7, 3] {
+                let f = p.world[b].unwrap();
+                println!("XP {slot} {b} {:.5} {:.5} {:.5} {:.5} {:.5} {:.5}", f.o[0], f.o[1], f.o[2], f.x[0], f.x[1], f.y[2]);
+            }
+        }
+    }
+}

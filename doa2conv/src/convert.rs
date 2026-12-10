@@ -1,0 +1,797 @@
+//! Conversion driver: walks the unpacked ROM tree and writes modern formats + manifest.json.
+
+use crate::audio;
+
+pub const GALLERY_HTML: &str = include_str!("../gallery/index.html");
+
+/// Write index.html with a build stamp so a stale browser tab is easy to spot.
+pub fn write_gallery(dir: &Path) -> Result<()> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let html = GALLERY_HTML.replace("__BUILD__", &format!("build {} | v{}", stamp, env!("CARGO_PKG_VERSION")));
+    std::fs::write(dir.join("index.html"), html)?;
+    Ok(())
+}
+use anyhow::Result;
+use rayon::prelude::*;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Asset {
+    pub kind: String,  // audio | music | video | image | model | stage | motion
+    pub group: String, // gallery grouping, e.g. "voices/ay"
+    pub name: String,
+    pub files: Vec<String>, // paths relative to the output dir
+    pub meta: serde_json::Value,
+}
+
+pub struct Ctx {
+    pub src: PathBuf,
+    pub out: PathBuf,
+    pub assets: Mutex<Vec<Asset>>,
+    pub errors: Mutex<Vec<String>>,
+    pub ogg: bool,
+}
+
+impl Ctx {
+    pub fn add(&self, a: Asset) {
+        self.assets.lock().unwrap().push(a);
+    }
+    pub fn err(&self, what: impl Into<String>) {
+        let s = what.into();
+        eprintln!("warn: {s}");
+        self.errors.lock().unwrap().push(s);
+    }
+    pub fn rel(&self, p: &Path) -> String {
+        p.strip_prefix(&self.out).unwrap_or(p).to_string_lossy().replace('\\', "/")
+    }
+    pub fn files_with_ext(&self, ext: &str) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = walkdir::WalkDir::new(&self.src)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .map(|e| e.into_path())
+            .filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false))
+            .collect();
+        v.sort();
+        v
+    }
+    pub fn stem(p: &Path) -> String {
+        p.file_stem().unwrap().to_string_lossy().to_lowercase()
+    }
+    /// Write a WAV (and Ogg/Opus) and return the gallery file list.
+    fn emit_audio(&self, dir: &Path, name: &str, pcm: &[i16], rate: u32, ch: u16) -> Result<Vec<String>> {
+        std::fs::create_dir_all(dir)?;
+        let wav = dir.join(format!("{name}.wav"));
+        audio::write_wav(&wav, pcm, rate, ch)?;
+        let mut files = vec![];
+        if self.ogg {
+            let ogg = dir.join(format!("{name}.ogg"));
+            if audio::to_ogg(&wav, &ogg) {
+                files.push(self.rel(&ogg));
+            }
+        }
+        files.push(self.rel(&wav));
+        Ok(files)
+    }
+}
+
+fn dur(n: usize, rate: u32, ch: u16) -> serde_json::Value {
+    serde_json::json!({ "rate": rate, "channels": ch, "seconds": (n as f64 / ch as f64 / rate as f64 * 100.0).round() / 100.0 })
+}
+
+pub fn audio(ctx: &Ctx) -> Result<()> {
+    // Raw voice clips (.vb): mono PS-ADPCM, 22050 Hz (same as the voice banks).
+    ctx.files_with_ext("vb").par_iter().for_each(|p| {
+        let r: Result<()> = (|| {
+            let pcm = audio::decode_psadpcm(&std::fs::read(p)?, false);
+            let who = p.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
+            let name = Ctx::stem(p);
+            let files = ctx.emit_audio(&ctx.out.join("audio/voice").join(&who), &name, &pcm, 22050, 1)?;
+            ctx.add(Asset { kind: "audio".into(), group: format!("Voice clips/{who}"), name, files, meta: dur(pcm.len(), 22050, 1) });
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.err(format!("{}: {e}", p.display()));
+        }
+    });
+
+    // Sound banks (.hd header + .bd body).
+    ctx.files_with_ext("hd").par_iter().for_each(|hd| {
+        let r: Result<()> = (|| {
+            let bd = hd.with_extension("bd");
+            let bank = Ctx::stem(hd);
+            let sounds = audio::decode_bank(&std::fs::read(hd)?, &std::fs::read(&bd)?)?;
+            let group = if bank.starts_with("voice") || bank.starts_with("evoice") {
+                "Voice banks"
+            } else if bank.contains("_c") || bank.contains("_end") || bank.contains("_vs") {
+                "Cutscene audio"
+            } else {
+                "Sound effects"
+            };
+            for (i, (rate, pcm)) in sounds.iter().enumerate() {
+                if pcm.iter().all(|&s| s == 0) {
+                    continue;
+                }
+                let name = format!("{bank}_{i:03}");
+                let files = ctx.emit_audio(&ctx.out.join("audio/bank").join(&bank), &name, pcm, *rate, 1)?;
+                ctx.add(Asset { kind: "audio".into(), group: format!("{group}/{bank}"), name, files, meta: dur(pcm.len(), *rate, 1) });
+            }
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.err(format!("{}: {e}", hd.display()));
+        }
+    });
+
+    // Music (.int): stereo PCM16, 0x200 interleave, 44100 Hz.
+    ctx.files_with_ext("int").par_iter().for_each(|p| {
+        let r: Result<()> = (|| {
+            let pcm = audio::decode_int(&std::fs::read(p)?, 0x200);
+            let name = Ctx::stem(p);
+            let files = ctx.emit_audio(&ctx.out.join("music"), &name, &pcm, 44100, 2)?;
+            ctx.add(Asset { kind: "music".into(), group: "Music".into(), name, files, meta: dur(pcm.len(), 44100, 2) });
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.err(format!("{}: {e}", p.display()));
+        }
+    });
+    Ok(())
+}
+
+pub fn video(ctx: &Ctx) -> Result<()> {
+    for p in ctx.files_with_ext("ipu") {
+        let dir = ctx.out.join("video");
+        std::fs::create_dir_all(&dir)?;
+        let name = Ctx::stem(&p);
+        let mp4 = dir.join(format!("{name}.mp4"));
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(&p)
+            .args(["-vf", "scale=iw*2:ih*2:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags", "+faststart"])
+            .arg(&mp4)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            ctx.add(Asset { kind: "video".into(), group: "FMV".into(), name, files: vec![ctx.rel(&mp4)], meta: serde_json::json!({}) });
+        } else {
+            ctx.err(format!("{}: ffmpeg failed", p.display()));
+        }
+    }
+    Ok(())
+}
+
+pub fn write_manifest(ctx: &Ctx) -> Result<()> {
+    let mut assets = ctx.assets.lock().unwrap().clone();
+    assets.sort_by(|a, b| (&a.kind, &a.group, &a.name).cmp(&(&b.kind, &b.group, &b.name)));
+    // Merge with an existing manifest so phases can be run separately.
+    write_gallery(&ctx.out)?;
+    let path = ctx.out.join("manifest.json");
+    let kinds: std::collections::HashSet<_> = assets.iter().map(|a| a.kind.clone()).collect();
+    let mut merged: Vec<serde_json::Value> = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v["assets"].as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| !kinds.contains(a["kind"].as_str().unwrap_or("")))
+        .collect();
+    merged.extend(assets.iter().map(|a| serde_json::to_value(a).unwrap()));
+    let errors = ctx.errors.lock().unwrap().clone();
+    std::fs::write(&path, serde_json::to_string_pretty(&serde_json::json!({ "game": "Dead or Alive 2 Hardcore (PS2)", "assets": merged, "warnings": errors }))?)?;
+    eprintln!("manifest: {} assets ({} new), {} warnings", merged.len(), assets.len(), errors.len());
+    Ok(())
+}
+
+pub fn group_for(ctx: &Ctx, p: &Path) -> String {
+    let rel = p.strip_prefix(&ctx.src).unwrap_or(p).parent().map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    rel.trim_start_matches("dat/").to_string()
+}
+
+pub fn images(ctx: &Ctx) -> Result<()> {
+    use crate::tex;
+    ctx.files_with_ext("tgs").par_iter().for_each(|p| {
+        let r: Result<()> = (|| {
+            let d = std::fs::read(p)?;
+            if d.len() < 0x30 {
+                return Ok(()); // a few stub files are 20-28 bytes
+            }
+            let t = tex::parse(&d)?;
+            let group = group_for(ctx, p);
+            let name = Ctx::stem(p);
+            let dir = ctx.out.join("images").join(&group);
+            std::fs::create_dir_all(&dir)?;
+            if let Some(img) = t.stitched() {
+                let png = dir.join(format!("{name}.png"));
+                tex::write_png(&png, &img)?;
+                ctx.add(Asset { kind: "image".into(), group: format!("Images/{group}"), name, files: vec![ctx.rel(&png)], meta: serde_json::json!({"w": img.w, "h": img.h}) });
+                return Ok(());
+            }
+            let imgs = t.images();
+            let sub = dir.join(&name);
+            std::fs::create_dir_all(&sub)?;
+            let mut files = Vec::new();
+            for (i, img) in imgs.iter().enumerate() {
+                let Some(img) = img else { continue };
+                let png = sub.join(format!("{name}_{i:03}.png"));
+                tex::write_png(&png, img)?;
+                files.push(ctx.rel(&png));
+            }
+            if !files.is_empty() {
+                ctx.add(Asset { kind: "texset".into(), group: format!("Textures/{group}"), name, meta: serde_json::json!({"count": files.len()}), files });
+            }
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.err(format!("{}: {e}", p.display()));
+        }
+    });
+    Ok(())
+}
+
+pub fn icons(ctx: &Ctx) -> Result<()> {
+    use crate::{gltf, ico, tex};
+    for p in ctx.files_with_ext("ico") {
+        let r: Result<()> = (|| {
+            let icon = ico::parse(&std::fs::read(&p)?)?;
+            let mut g = gltf::Gltf::default();
+            let png = tex::png_bytes(&tex::Image { w: 128, h: 128, rgba: icon.tex.clone(), tbp: 0, psm: 0 })?;
+            let t = g.add_png(&png);
+            let m = g.add_material("icon", Some(t), false);
+            let n = icon.pos.len() as u32;
+            let mesh = g.add_mesh("icon", vec![gltf::Prim { pos: icon.pos.clone(), nrm: icon.nrm.clone(), uv: icon.uv.clone(), idx: (0..n).collect(), material: Some(m), col: None, joints: None, weights: None }]);
+            let node = g.add_node(serde_json::json!({"name": "icon", "mesh": mesh}));
+            g.add_root(node);
+            let dir = ctx.out.join("models/icon");
+            std::fs::create_dir_all(&dir)?;
+            let name = Ctx::stem(&p);
+            let glb = dir.join(format!("{name}.glb"));
+            std::fs::write(&glb, g.to_glb())?;
+            let thumb = dir.join(format!("{name}_tex.png"));
+            std::fs::write(&thumb, &png)?;
+            let mut a = Asset { kind: "icon".into(), group: "Memory card icons".into(), name, files: vec![ctx.rel(&glb)], meta: serde_json::json!({"triangles": n / 3, "parts": 1}) };
+            a.meta["thumb"] = serde_json::json!(ctx.rel(&thumb));
+            ctx.add(a);
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.err(format!("{}: {e}", p.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Decode a .tgs into PNG bytes per texture ordinal (None where an image failed to decode).
+pub fn texture_pngs(tgs: &Path) -> Vec<Option<Vec<u8>>> {
+    let Ok(d) = std::fs::read(tgs) else { return vec![] };
+    let Ok(t) = crate::tex::parse(&d) else { return vec![] };
+    t.images().iter().map(|i| i.as_ref().and_then(|i| crate::tex::png_bytes(i).ok())).collect()
+}
+
+fn has_transparency(png: &[u8]) -> bool {
+    // cheap check: decode and look for alpha < 200
+    let dec = png::Decoder::new(std::io::Cursor::new(png));
+    let Ok(mut r) = dec.read_info() else { return false };
+    let mut buf = vec![0; r.output_buffer_size().unwrap_or(0)];
+    let Ok(info) = r.next_frame(&mut buf) else { return false };
+    info.color_type == png::ColorType::Rgba && buf[..info.buffer_size()].chunks_exact(4).any(|p| p[3] < 200)
+}
+
+/// Build a GLB from psp sub-batches. `xf` maps (chunk, vertex) -> transformed vertex.
+pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<u8>>]) -> (Vec<u8>, usize) {
+    use crate::gltf;
+    use std::collections::BTreeMap;
+    let mut g = gltf::Gltf::default();
+    let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
+    let mut mats: BTreeMap<(Option<u32>, bool, bool), usize> = BTreeMap::new();
+    let mut prims: BTreeMap<usize, gltf::Prim> = BTreeMap::new();
+    let mut tris = 0;
+    let mut seen = std::collections::HashMap::new();
+    for c in chunks {
+        let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
+        let blend = c.blend;
+        let prelit = c.mode == 2;
+        let key = (tex, blend, prelit);
+        let mat = *mats.entry(key).or_insert_with(|| {
+            let ti = tex.map(|t| {
+                *tex_ids.entry(t).or_insert_with(|| {
+                    let png = pngs[t as usize].as_ref().unwrap();
+                    (g.add_png(png), has_transparency(png))
+                })
+            });
+            let mode = if blend { "BLEND" } else if ti.map(|x| x.1).unwrap_or(false) { "MASK" } else { "OPAQUE" };
+            let label = match tex { Some(t) => format!("tex{t:03}"), None => "untextured".into() };
+            g.add_material_mode(&label, ti.map(|x| x.0), mode)
+        });
+        let p = prims.entry(mat).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: if prelit { Some(vec![]) } else { None }, joints: None, weights: None });
+        let base = p.pos.len() as u32;
+        for v in &c.verts {
+            p.pos.push(v.pos);
+            p.nrm.push(v.nrm);
+            p.uv.push(v.uv);
+            if let Some(col) = p.col.as_mut() {
+                col.push(v.col.map(|x| x.clamp(0.0, 1.0)));
+            }
+        }
+        emit_tris(p, base, &c.tris, &mut seen, 0.002);
+        tris += c.tris.len();
+    }
+    // pre-lit prims: drop normals (lighting is baked)
+    for p in prims.values_mut() {
+        if p.col.is_some() {
+            p.nrm.clear();
+        }
+    }
+    let mesh = g.add_mesh(name, prims.into_values().collect());
+    let node = g.add_node(serde_json::json!({"name": name, "mesh": mesh}));
+    g.add_root(node);
+    (g.to_glb(), tris)
+}
+
+/// Append triangles to a primitive. Exact duplicates of an earlier triangle (same three positions,
+/// typically decal/overlay layers) z-fight in WebGL, while the PS2 simply draws the later one on top.
+/// Such copies get their own vertices, pushed `eps` per repeat along the face normal so they win.
+fn emit_tris(p: &mut crate::gltf::Prim, base: u32, tris: &[[u32; 3]], seen: &mut std::collections::HashMap<[[i32; 3]; 3], u32>, eps: f32) {
+    let key = |v: [f32; 3]| v.map(|x| (x * 10000.0).round() as i32);
+    for t in tris {
+        let idx = t.map(|i| (base + i) as usize);
+        let mut k = idx.map(|i| key(p.pos[i]));
+        k.sort();
+        let n = seen.entry(k).or_insert(0);
+        *n += 1;
+        if *n == 1 {
+            p.idx.extend(idx.iter().map(|&i| i as u32));
+            continue;
+        }
+        let (a, b, c) = (p.pos[idx[0]], p.pos[idx[1]], p.pos[idx[2]]);
+        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let mut f = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-12);
+        f = f.map(|x| x / l * eps * (*n - 1) as f32);
+        for &i in &idx {
+            let q = p.pos[i];
+            p.pos.push([q[0] + f[0], q[1] + f[1], q[2] + f[2]]);
+            if !p.nrm.is_empty() { let v = p.nrm[i]; p.nrm.push(v); }
+            if !p.uv.is_empty() { let v = p.uv[i]; p.uv.push(v); }
+            if let Some(c) = p.col.as_mut() { let v = c[i]; c.push(v); }
+            if let Some(j) = p.joints.as_mut() { let v = j[i]; j.push(v); }
+            if let Some(w) = p.weights.as_mut() { let v = w[i]; w.push(v); }
+            p.idx.push(p.pos.len() as u32 - 1);
+        }
+    }
+}
+
+/// English stage names from the executable's in-game caption table ("- THE WHITE STORM -", ...):
+/// pointers interleaved by language (eng, fra, ger, ita, esp), one row per stage, 46 rows.
+fn stage_names(exe: &[u8]) -> Vec<String> {
+    let u32at = |o: usize| u32::from_le_bytes(exe[o..o + 4].try_into().unwrap());
+    let Some(pos) = exe.windows(20).position(|w| w == b"- THE WHITE STORM -\0") else { return vec![] };
+    let segs = [(0x1000usize, 0x200000u32, 0x1c5fd0usize), (0x1c7000, 0x3c6000, 0x2ba63d)];
+    let f2v = |o: usize| segs.iter().find(|(off, _, sz)| o >= *off && o < off + sz).map(|(off, va, _)| va + (o - off) as u32);
+    let v2f = |v: u32| segs.iter().find(|(_, va, sz)| v >= *va && v < va + *sz as u32).map(|(off, va, _)| off + (v - va) as usize);
+    let Some(va) = f2v(pos) else { return vec![] };
+    let Some(tab) = (0..exe.len() - 4).step_by(4).find(|&i| u32at(i) == va) else { return vec![] };
+    (0..46)
+        .map(|k| {
+            let o = tab + 4 * 5 * k;
+            let s = v2f(u32at(o)).map(|f| {
+                let end = exe[f..].iter().position(|&b| b == 0).unwrap_or(0);
+                String::from_utf8_lossy(&exe[f..f + end]).trim_matches(|c| c == '-' || c == ' ').to_string()
+            });
+            let s = s.unwrap_or_default();
+            // Title case like the game's English captions ("THE L'S CASTLE" -> "The L's Castle")
+            s.split(' ')
+                .map(|w| if w.len() == 1 || w.chars().all(|c| c.is_ascii_digit()) { w.to_string() } else {
+                    let l = w.to_lowercase();
+                    let mut c = l.chars();
+                    match c.next() { Some(f) => f.to_uppercase().collect::<String>() + c.as_str(), None => String::new() }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace(" Of ", " of ")
+        })
+        .collect()
+}
+
+pub fn stages(ctx: &Ctx) -> Result<()> {
+    let names = std::fs::read(ctx.src.parent().unwrap_or(&ctx.src).join("raw/SLPS_250.26")).map(|e| stage_names(&e)).unwrap_or_default();
+    let dirs: Vec<PathBuf> = ctx.files_with_ext("psp").into_iter().filter(|p| p.to_string_lossy().contains("/dat/stage/")).collect();
+    dirs.par_iter().for_each(|p| {
+        let r: Result<()> = (|| {
+            let psp = crate::psp::parse(&std::fs::read(p)?)?;
+            let name = Ctx::stem(p);
+            let pngs = texture_pngs(&p.with_extension("tgs"));
+            // Object-space props (billboards, flip-book frames, debris) are placed by game code: keep them out.
+            // Preferred: the game's own normal-state draw list (work/stage_placements/stageNN.json,
+            // produced by tools/gen_stage_placements.py from the stage code): drawn chunks only, each
+            // instance with its transform. Fallback: leave out chunks modelled around the origin.
+            let placements = ctx.src.parent().map(|r| r.join("stage_placements").join(format!("{name}.json")));
+            let placed: Option<Vec<crate::psp::Chunk>> = placements.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| {
+                let v: serde_json::Value = serde_json::from_slice(&b).ok()?;
+                let mut out = vec![];
+                for inst in v["instances"].as_array()? {
+                    let k = inst["chunk"].as_u64()? as usize;
+                    let m: Vec<[f32; 3]> = inst["m"].as_array()?.iter().map(|r| {
+                        let r = r.as_array().unwrap();
+                        [0, 1, 2].map(|j| r[j].as_f64().unwrap_or(0.0) as f32)
+                    }).collect();
+                    if m.len() != 4 {
+                        return None;
+                    }
+                    // row vectors: p_world = p * M (rows 0..2 linear, row 3 translation)
+                    let xf = |p: [f32; 3], t: bool| -> [f32; 3] {
+                        std::array::from_fn(|j| p[0] * m[0][j] + p[1] * m[1][j] + p[2] * m[2][j] + if t { m[3][j] } else { 0.0 })
+                    };
+                    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+                    for c in psp.chunks.iter().filter(|c| c.index == k) {
+                        let mut c = c.clone();
+                        for v in &mut c.verts {
+                            v.pos = xf(v.pos, true);
+                            v.nrm = xf(v.nrm, false);
+                        }
+                        if det < 0.0 {
+                            for t in &mut c.tris {
+                                t.swap(0, 1); // mirrored instance: keep faces consistent with normals
+                            }
+                        }
+                        out.push(c);
+                    }
+                }
+                Some(out)
+            });
+            let is_local = |c: &crate::psp::Chunk| (c.sphere[0] * c.sphere[0] + c.sphere[2] * c.sphere[2]).sqrt() < 2.0 && c.sphere[3] < 10.0;
+            let fallback: Vec<&crate::psp::Chunk> = psp.chunks.iter().filter(|c| !is_local(c)).collect();
+            let (world, source): (Vec<&crate::psp::Chunk>, &str) = match &placed {
+                Some(p) => (p.iter().collect(), "game draw list"),
+                None => (fallback, "heuristic (run tools/gen_stage_placements.py)"),
+            };
+            let drawn: std::collections::BTreeSet<usize> = world.iter().map(|c| c.index).collect();
+            let all: std::collections::BTreeSet<usize> = psp.chunks.iter().map(|c| c.index).collect();
+            let local = all.len() - drawn.len();
+            let (glb, tris) = psp_to_glb(&name, &world, &pngs);
+            let dir = ctx.out.join("models/stage");
+            std::fs::create_dir_all(&dir)?;
+            let out = dir.join(format!("{name}.glb"));
+            std::fs::write(&out, glb)?;
+            let thumb = ctx.out.join(format!("images/stage/{name}/{name}"));
+            let thumb = std::fs::read_dir(&thumb).ok().and_then(|rd| {
+                let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+                v.sort_by_key(|p| std::cmp::Reverse(std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)));
+                v.first().map(|p| ctx.rel(p))
+            });
+            ctx.add(Asset {
+                kind: "stage".into(),
+                group: "Stages".into(),
+                name: name.clone(),
+                files: vec![ctx.rel(&out)],
+                meta: serde_json::json!({"triangles": tris, "parts": world.len(), "thumb": thumb,
+                    "title": name.strip_prefix("stage").and_then(|n| n.parse::<usize>().ok()).and_then(|n| names.get(n)).cloned().unwrap_or_default(),
+                    "note": format!("{} of {} chunks drawn ({source}); {local} not drawn in the normal state", drawn.len(), all.len())}),
+            });
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.err(format!("{}: {e}", p.display()));
+        }
+    });
+    Ok(())
+}
+
+pub fn models(ctx: &Ctx) -> Result<()> {
+    use crate::character::{self as chr, Frame, NBONES};
+    use crate::gltf;
+    let exe_path = ctx.src.parent().unwrap_or(&ctx.src).join("raw/SLPS_250.26");
+    let exe = chr::Exe::load(&exe_path).map_err(|e| anyhow::anyhow!("{}: {e} (expected next to the unpacked files)", exe_path.display()))?;
+    let char_root = ctx.src.join("dat/char");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&char_root)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    // first costume of each character gets the baked moveset
+    let mut first: std::collections::HashSet<PathBuf> = Default::default();
+    let mut seen = std::collections::HashSet::new();
+    for d in &dirs {
+        let id = d.file_name().unwrap().to_string_lossy().to_string();
+        if chr::char_index(&id[..3]).is_some() && seen.insert(id[..3].to_string()) && d.join(format!("{id}.psp")).exists() {
+            first.insert(d.clone());
+        }
+    }
+    dirs.par_iter().for_each(|cdir| {
+        let r: Result<()> = (|| {
+            let id = cdir.file_name().unwrap().to_string_lossy().to_string();
+            if chr::char_index(&id[..3.min(id.len())]).is_none() || !cdir.join(format!("{id}.psp")).exists() {
+                return Ok(());
+            }
+            let model = chr::assemble(&exe, cdir)?;
+            let pngs = texture_pngs(&cdir.join(format!("{id}.tgs")));
+            let mut g = gltf::Gltf::default();
+            // skeleton nodes
+            let present: Vec<usize> = (0..NBONES).filter(|&b| model.frames[b].is_some()).collect();
+            let node_of: std::collections::HashMap<usize, usize> = present.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+            let local = |frames: &[Option<Frame>; NBONES], b: usize| -> Frame {
+                let w = frames[b].unwrap();
+                match chr::PARENT[b].and_then(|p| frames[p]) {
+                    Some(p) => p.inv().then(&w),
+                    None => w,
+                }
+            };
+            for &b in &present {
+                let l = local(&model.frames, b);
+                let q = l.quat();
+                g.add_node(serde_json::json!({"name": chr::BONE_NAMES[b], "translation": l.o.map(|x| x as f32), "rotation": q.map(|x| x as f32)}));
+            }
+            for &b in &present {
+                let kids: Vec<usize> = present.iter().filter(|&&c| chr::PARENT[c] == Some(b) && model.frames[b].is_some()).map(|c| node_of[c]).collect();
+                if !kids.is_empty() {
+                    g.nodes[node_of[&b]]["children"] = serde_json::json!(kids);
+                }
+            }
+            let root_node = node_of[&2];
+            // geometry: one primitive per (texture, blend), skinned rigidly to the part's bone
+            use std::collections::BTreeMap;
+            let mut prims: BTreeMap<(Option<u32>, bool), gltf::Prim> = BTreeMap::new();
+            let mut tris = 0;
+            let mut seen = std::collections::HashMap::new();
+            for part in &model.parts {
+                let c = &part.chunk;
+                let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
+                let blend = c.blend;
+                let p = prims.entry((tex, blend)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]) });
+                let base = p.pos.len() as u32;
+                let j = node_of.get(&part.bone).copied().unwrap_or(root_node) as u16;
+                for v in &c.verts {
+                    let w = part.frame.apply(v.pos.map(|x| x as f64));
+                    let n = part.frame.rot(v.nrm.map(|x| x as f64));
+                    p.pos.push(w.map(|x| x as f32));
+                    p.nrm.push(n.map(|x| x as f32));
+                    p.uv.push(v.uv);
+                    match part.skin.get(&v.src).and_then(|&(b2, w2)| node_of.get(&b2).map(|&n| (n as u16, w2))) {
+                        Some((j2, w2)) if w2 > 0.0 => {
+                            p.joints.as_mut().unwrap().push([j, j2, 0, 0]);
+                            p.weights.as_mut().unwrap().push([1.0 - w2, w2, 0.0, 0.0]);
+                        }
+                        _ => {
+                            p.joints.as_mut().unwrap().push([j, 0, 0, 0]);
+                            p.weights.as_mut().unwrap().push([1.0, 0.0, 0.0, 0.0]);
+                        }
+                    }
+                }
+                emit_tris(p, base, &c.tris, &mut seen, 0.0005);
+                tris += c.tris.len();
+            }
+            let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
+            let mut list = vec![];
+            for ((tex, blend), mut p) in prims {
+                let ti = tex.map(|t| *tex_ids.entry(t).or_insert_with(|| {
+                    let png = pngs[t as usize].as_ref().unwrap();
+                    (g.add_png(png), has_transparency(png))
+                }));
+                let mode = if blend { "BLEND" } else if ti.map(|x| x.1).unwrap_or(false) { "MASK" } else { "OPAQUE" };
+                p.material = Some(g.add_material_mode(&format!("{}", tex.map(|t| format!("tex{t:03}")).unwrap_or("untextured".into())), ti.map(|x| x.0), mode));
+                list.push(p);
+            }
+            let mesh = g.add_mesh(&id, list);
+            let ibm: Vec<[f32; 16]> = present.iter().map(|&b| model.frames[b].unwrap().inv().mat4_colmajor()).collect();
+            let skin = g.add_skin((0..present.len()).collect(), &ibm, root_node);
+            let mesh_node = g.add_node(serde_json::json!({"name": format!("{id}_mesh"), "mesh": mesh, "skin": skin}));
+            g.add_root(root_node);
+            g.add_root(mesh_node);
+
+            // animations
+            let mut n_anim = 0;
+            let mut reach_clamped = [(0usize, 0usize); 2]; // [legs, arms]
+            if first.contains(cdir) {
+                for stem in chr::motion_files(&id[..3]) {
+                    let Ok(md) = std::fs::read(ctx.src.join(format!("bin/{stem}.mot"))) else { continue };
+                    let table = crate::motion::table(&md, stem.starts_with("t_"));
+                    let wings = model.frames[17].is_some();
+                    let mut used = std::collections::HashSet::new();
+                    for (slot, off) in &table {
+                        if !used.insert(*off) {
+                            continue; // empty slots alias slot 0
+                        }
+                        let Ok(m) = crate::motion::Motion::parse(&md, *off) else { continue };
+                        if m.frames < 2 {
+                            continue;
+                        }
+                        let step = 2; // 60 fps -> 30 fps
+                        let fr: Vec<usize> = (0..m.frames).step_by(step).collect();
+                        let times: Vec<f32> = fr.iter().map(|&f| f as f32 / 60.0).collect();
+                        let mut rot: Vec<Vec<Vec<f32>>> = vec![vec![]; present.len()];
+                        let mut root_t: Vec<Vec<f32>> = vec![];
+                        for &f in &fr {
+                            let s = m.sample(&md, f);
+                            let pose = chr::pose(&model.offsets, &s, wings);
+                            // reach statistic: motion limbs 0/1 arms, 2/3 legs
+                            for (li, &c) in pose.clamped.iter().enumerate() {
+                                let rc = &mut reach_clamped[if li < 2 { 1 } else { 0 }];
+                                rc.1 += 1;
+                                rc.0 += c as usize;
+                            }
+                            for (i, &b) in present.iter().enumerate() {
+                                let l = local(&pose.world, b);
+                                let mut q = l.quat();
+                                if let Some(prev) = rot[i].last() {
+                                    if prev[0] as f64 * q[0] + prev[1] as f64 * q[1] + prev[2] as f64 * q[2] + prev[3] as f64 * q[3] < 0.0 {
+                                        q = q.map(|x| -x);
+                                    }
+                                }
+                                rot[i].push(q.map(|x| x as f32).to_vec());
+                                if b == 2 {
+                                    root_t.push(l.o.map(|x| x as f32).to_vec());
+                                }
+                            }
+                        }
+                        let mut chans: Vec<(usize, &str, Vec<Vec<f32>>)> = vec![(root_node, "translation", root_t)];
+                        for (i, r) in rot.into_iter().enumerate() {
+                            chans.push((i, "rotation", r));
+                        }
+                        let label = if stem.starts_with("m_") { format!("{stem} #{slot:03}") } else { format!("move {slot:03}") };
+                        g.add_animation(&label, &times, chans);
+                        n_anim += 1;
+                    }
+                }
+            }
+            let dir = ctx.out.join("models/char");
+            std::fs::create_dir_all(&dir)?;
+            let out = dir.join(format!("{id}.glb"));
+            std::fs::write(&out, g.to_glb())?;
+            let thumb = ctx.out.join(format!("images/char/{id}/{id}/{id}_000.png"));
+            let mut meta = serde_json::json!({"triangles": tris, "parts": model.parts.len(), "bones": present.len(),
+                "height": (model.height * 100.0).round() / 100.0, "omitted_batches": model.skipped, "animations": n_anim});
+            if thumb.exists() {
+                meta["thumb"] = serde_json::json!(ctx.rel(&thumb));
+            }
+            if n_anim > 0 {
+                let pct = |r: (usize, usize)| 100.0 * r.0 as f64 / r.1.max(1) as f64;
+                meta["note"] = serde_json::json!(format!("animation: IK reconstruction (approximate); targets out of reach: legs {:.1}%, arms {:.1}%",
+                    pct(reach_clamped[0]), pct(reach_clamped[1])));
+            }
+            ctx.add(Asset { kind: "model".into(), group: format!("Characters/{}", &id[..3]), name: id, files: vec![ctx.rel(&out)], meta });
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.err(format!("{}: {e}", cdir.display()));
+        }
+    });
+    Ok(())
+}
+
+/// Every chunk of a psp as its own mesh node "c<k>" (chunk record index k, in the chunk's own
+/// coordinates). The Gameplay tab instances these with the matrices the running game draws them with.
+pub fn psp_chunks_glb(psp: &crate::psp::Psp, pngs: &[Option<Vec<u8>>]) -> Vec<u8> {
+    use crate::gltf;
+    use std::collections::BTreeMap;
+    let mut g = gltf::Gltf::default();
+    let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
+    let mut mats: BTreeMap<(Option<u32>, bool, bool), usize> = BTreeMap::new();
+    let mut by_index: BTreeMap<usize, Vec<&crate::psp::Chunk>> = BTreeMap::new();
+    for c in &psp.chunks {
+        by_index.entry(c.index).or_default().push(c);
+    }
+    for (k, chunks) in by_index {
+        let mut prims: BTreeMap<usize, gltf::Prim> = BTreeMap::new();
+        let mut seen = std::collections::HashMap::new();
+        for c in chunks {
+            let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
+            let prelit = c.mode == 2;
+            let key = (tex, c.blend, prelit);
+            let mat = *mats.entry(key).or_insert_with(|| {
+                let ti = tex.map(|t| {
+                    *tex_ids.entry(t).or_insert_with(|| {
+                        let png = pngs[t as usize].as_ref().unwrap();
+                        (g.add_png(png), has_transparency(png))
+                    })
+                });
+                let mode = if c.blend { "BLEND" } else if ti.map(|x| x.1).unwrap_or(false) { "MASK" } else { "OPAQUE" };
+                let label = match tex { Some(t) => format!("tex{t:03}"), None => "untextured".into() };
+                g.add_material_mode(&label, ti.map(|x| x.0), mode)
+            });
+            let p = prims.entry(mat).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: if prelit { Some(vec![]) } else { None }, joints: None, weights: None });
+            let base = p.pos.len() as u32;
+            for v in &c.verts {
+                p.pos.push(v.pos);
+                p.nrm.push(v.nrm);
+                p.uv.push(v.uv);
+                if let Some(col) = p.col.as_mut() {
+                    col.push(v.col.map(|x| x.clamp(0.0, 1.0)));
+                }
+            }
+            emit_tris(p, base, &c.tris, &mut seen, 0.002);
+        }
+        for p in prims.values_mut() {
+            if p.col.is_some() {
+                p.nrm.clear();
+            }
+        }
+        let name = format!("c{k}");
+        let mesh = g.add_mesh(&name, prims.into_values().collect());
+        let node = g.add_node(serde_json::json!({"name": name, "mesh": mesh}));
+        g.add_root(node);
+    }
+    g.to_glb()
+}
+
+/// Per-chunk GLBs of every non-character psp (stages, effects, items) for the Gameplay tab:
+/// out/models/chunks/<path under dat without .psp>.glb
+pub fn chunks(ctx: &Ctx) -> Result<()> {
+    use rayon::prelude::*;
+    let dat = ctx.src.join("dat");
+    let mut list = vec![];
+    for top in ["stage", "efc", "item"] {
+        for e in walkdir::WalkDir::new(dat.join(top)).into_iter().flatten() {
+            if e.path().extension().map(|x| x == "psp").unwrap_or(false) {
+                list.push(e.path().to_path_buf());
+            }
+        }
+    }
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    list.par_iter().for_each(|p| {
+        let r: Result<()> = (|| {
+            let psp = crate::psp::parse(&std::fs::read(p)?)?;
+            let pngs = texture_pngs(&p.with_extension("tgs"));
+            let rel = p.strip_prefix(&dat)?.with_extension("glb");
+            let dst = ctx.out.join("models/chunks").join(rel);
+            std::fs::create_dir_all(dst.parent().unwrap())?;
+            std::fs::write(&dst, psp_chunks_glb(&psp, &pngs))?;
+            n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        })();
+        if let Err(e) = r {
+            ctx.errors.lock().unwrap().push(format!("{}: {e}", p.display()));
+        }
+    });
+    eprintln!("chunks: {} psp files", n.into_inner());
+    Ok(())
+}
+
+/// Gameplay tab: the game's own executable runs in the browser (the `ee` crate built for wasm32).
+/// out/game/ gets the executable, the wasm core, game.json (tools/gen_game_meta.py) and a symlink
+/// `files` -> the extracted disc files the game loads at run time. Everything stays local.
+pub fn game(ctx: &Ctx) -> Result<()> {
+    let Some(root) = ctx.src.parent().map(|p| p.to_path_buf()) else { return Ok(()) };
+    let dir = ctx.out.join("game");
+    std::fs::create_dir_all(&dir)?;
+    let meta = root.join("game/game.json");
+    if !meta.exists() {
+        ctx.err(format!("{}: not found (run tools/gen_game_meta.py first)", meta.display()));
+        return Ok(());
+    }
+    std::fs::copy(&meta, dir.join("game.json"))?;
+    std::fs::copy(root.join("raw/SLPS_250.26"), dir.join("SLPS_250.26"))?;
+    let link = dir.join("files");
+    if std::fs::symlink_metadata(&link).is_err() {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(ctx.src.canonicalize()?, &link)?;
+    }
+    // the wasm core, if it has been built (cargo build -p ee --release --target wasm32-unknown-unknown)
+    let wasm = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/wasm32-unknown-unknown/release/ee.wasm");
+    let has_wasm = wasm.exists();
+    if has_wasm {
+        std::fs::copy(&wasm, dir.join("ee.wasm"))?;
+    } else {
+        ctx.err(format!("{}: not built; the Gameplay tab can only replay recordings", wasm.display()));
+    }
+    let replay = dir.join("sample.jsonl").exists();
+    ctx.add(Asset { kind: "game".into(), group: "Gameplay".into(), name: "game".into(), files: vec!["game/game.json".into()], meta: serde_json::json!({"wasm": has_wasm, "replay": replay}) });
+    Ok(())
+}
+
+/// Game menus captured from the game's own menu code (tools/gen_menu.py -> work/menu/menu.json):
+/// copied next to the gallery, which replays the sprite draw lists in the Menu tab.
+pub fn menu(ctx: &Ctx) -> Result<()> {
+    let Some(src) = ctx.src.parent().map(|r| r.join("menu").join("menu.json")) else { return Ok(()) };
+    if !src.exists() {
+        ctx.err(format!("{}: not found (run tools/gen_menu.py first)", src.display()));
+        return Ok(());
+    }
+    let dir = ctx.out.join("menu");
+    std::fs::create_dir_all(&dir)?;
+    let dst = dir.join("menu.json");
+    std::fs::copy(&src, &dst)?;
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&dst)?)?;
+    let screens = v["screens"].as_object().map(|o| o.len()).unwrap_or(0);
+    ctx.add(Asset { kind: "menu".into(), group: "Game menu".into(), name: "menu".into(), files: vec![ctx.rel(&dst)], meta: serde_json::json!({"screens": screens}) });
+    Ok(())
+}

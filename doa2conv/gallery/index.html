@@ -1,0 +1,1311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOA2 Asset Gallery</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%23e0464e%22/%3E%3C/svg%3E">
+<style>
+:root{--bg:#111316;--panel:#1a1d22;--panel2:#22262c;--fg:#e8e8ea;--muted:#9aa0a8;--accent:#e0464e;--line:#2c3138;--chk1:#2a2e34;--chk2:#1f2227;--vp:#2b2f36}
+:root[data-theme="light"]{--bg:#f4f4f6;--panel:#fff;--panel2:#eceef1;--fg:#16181c;--muted:#5d636b;--accent:#c4323a;--line:#d8dbe0;--chk1:#e6e8eb;--chk2:#f7f7f8;--vp:#cfd3d9}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;flex-direction:column}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:8px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;flex:none}
+header h1{font-size:16px;margin:0 8px 0 0}
+header h1 b{color:var(--accent)}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+button,.btn{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;text-decoration:none}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+input[type=search],select{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;min-width:0}
+#spacer{flex:1}
+#ver{color:var(--muted);font-size:11px}
+#err{display:none;position:fixed;left:16px;right:16px;bottom:16px;z-index:30;background:#5a1d22;color:#fff;border:1px solid #e0464e;border-radius:8px;padding:10px 12px;font-size:13px;white-space:pre-wrap}
+main{flex:1;min-height:0;display:flex}
+.side{width:240px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:10px;background:var(--bg)}
+.side.right{border-right:0;border-left:1px solid var(--line);width:280px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.side h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:10px 4px 6px}
+.side a{display:flex;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:5px;color:var(--muted);text-decoration:none;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.side a.on,.side a:hover{background:var(--panel2);color:var(--fg)}
+.side a small{opacity:.6}
+.chips{display:flex;flex-wrap:wrap;gap:4px;padding:0 4px}
+.chips button{padding:3px 8px;font-size:12px}
+.vpwrap{flex:1;min-width:0;position:relative;background:var(--vp)}
+.vp{position:absolute;inset:0;outline:none}
+.vp canvas{display:block}
+.hud{position:absolute;left:10px;top:10px;right:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;pointer-events:none}
+.hud>*{pointer-events:auto}
+.tag{background:rgba(0,0,0,.55);color:#fff;border-radius:6px;padding:4px 8px;font-size:12px}
+.hud label{background:rgba(0,0,0,.55);color:#fff;border-radius:6px;padding:4px 8px;font-size:12px;display:flex;gap:5px;align-items:center}
+.help{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.55);color:#ddd;border-radius:6px;padding:6px 10px;font-size:12px;line-height:1.5;pointer-events:none}
+.status{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;pointer-events:none;text-shadow:0 1px 3px #000}
+.animlist{flex:1;overflow:auto;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.animlist div{padding:4px 10px;font-size:13px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid var(--line)}
+.animlist div:hover{background:var(--panel2)}
+.animlist div.on{background:var(--accent);color:#fff}
+.animlist div small{opacity:.7}
+.transport{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.transport input[type=range]{flex:1;min-width:80px}
+.small{font-size:12px;color:var(--muted)}
+#content{flex:1;overflow:auto;padding:16px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
+.card:hover{border-color:var(--accent)}
+.thumb{aspect-ratio:1;background:repeating-conic-gradient(var(--chk1) 0 25%,var(--chk2) 0 50%) 0 0/16px 16px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.thumb img{max-width:100%;max-height:100%;image-rendering:pixelated}
+.meta{padding:6px 8px;font-size:12px}
+.meta b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta span{color:var(--muted)}
+.list{display:flex;flex-direction:column;gap:6px}
+.row{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;flex-wrap:wrap}
+.row b{min-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row span{color:var(--muted);font-size:12px;min-width:90px}
+.row audio{flex:1;height:32px;min-width:160px}
+.row a{color:var(--muted);font-size:12px}
+.empty{color:var(--muted);padding:40px;text-align:center}
+#menuwrap{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;background:#000;position:relative}
+#menuscreen{position:relative;background:#000}#menuscreen canvas{position:absolute;inset:0;width:100%;height:100%}#menucv{image-rendering:auto;background:transparent;outline:none}
+#menuhint{position:absolute;left:10px;bottom:10px;color:#bbb;font-size:12px;background:rgba(0,0,0,.6);padding:5px 9px;border-radius:6px}
+#menustart{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:18px;cursor:pointer;background:rgba(0,0,0,.35)}
+#menubar{position:absolute;left:10px;top:10px;z-index:2;display:flex;gap:8px;align-items:center;color:#ddd;font-size:12px;background:rgba(0,0,0,.6);padding:5px 9px;border-radius:6px}#menubar select{max-width:280px}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;z-index:20;align-items:center;justify-content:center;padding:20px}
+#modal.open{display:flex}
+#box{background:var(--panel);border:1px solid var(--line);border-radius:10px;max-width:min(1200px,96vw);max-height:94vh;width:100%;display:flex;flex-direction:column;overflow:hidden}
+#box .top{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line)}
+#box .top b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mbody{overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;align-items:center}
+#mbody img.full{max-width:100%;image-rendering:pixelated;background:repeating-conic-gradient(var(--chk1) 0 25%,var(--chk2) 0 50%) 0 0/16px 16px}
+#mbody video{max-width:100%;max-height:75vh}
+.texgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;width:100%}
+.texgrid figure{margin:0;background:repeating-conic-gradient(var(--chk1) 0 25%,var(--chk2) 0 50%) 0 0/12px 12px;border-radius:4px;padding:4px;text-align:center}
+.texgrid img{max-width:100%;image-rendering:pixelated}
+.texgrid figcaption{font-size:10px;color:var(--muted)}
+@media (max-width:860px){
+  main{flex-direction:column}
+  .side,.side.right{width:auto;max-height:30vh;border:0;border-bottom:1px solid var(--line)}
+  .vpwrap{min-height:55vh}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>DOA2 <b>Hardcore</b></h1>
+  <nav id="tabs"></nav>
+  <span id="spacer"></span>
+  <span id="ver">__BUILD__</span>
+  <button id="theme" title="Toggle light/dark">Theme</button>
+</header>
+<main id="main"></main>
+<div id="err"></div>
+<div id="modal"><div id="box"><div class="top"><b id="mtitle"></b><button id="mclose">Close</button></div><div id="mbody"></div></div></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+const $ = s => document.querySelector(s);
+// Surface any failure on the page instead of leaving an empty view.
+let lastDetails = '';
+function glInfo() {
+  try {
+    const c = document.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) return 'WebGL: unavailable';
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return 'WebGL: ' + (gl instanceof WebGL2RenderingContext ? '2' : '1') + ' | ' + (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  } catch (e) { return 'WebGL: error ' + e.message; }
+}
+function showError(msg, err) {
+  const e = $('#err');
+  lastDetails = ['Problem: ' + msg, err && err.stack ? 'Stack: ' + err.stack.split('\n').slice(0, 6).join(' | ') : '',
+    'Page: ' + location.href, 'Browser: ' + navigator.userAgent, glInfo(), 'Build: ' + ($('#ver') ? $('#ver').textContent : '?')].filter(Boolean).join('\n');
+  e.style.display = 'block';
+  e.innerHTML = '';
+  const t = document.createElement('div'); t.textContent = 'Problem: ' + msg; e.appendChild(t);
+  const b = document.createElement('button'); b.textContent = 'Copy details'; b.style.marginTop = '6px';
+  b.onclick = ev => { ev.stopPropagation(); navigator.clipboard?.writeText(lastDetails).then(() => b.textContent = 'Copied - paste it to Claude', () => { b.textContent = 'Select the text below'; }); };
+  const close = document.createElement('button'); close.textContent = 'Dismiss'; close.style.margin = '6px 0 0 6px';
+  close.onclick = ev => { ev.stopPropagation(); e.style.display = 'none'; };
+  const pre = document.createElement('pre'); pre.textContent = lastDetails; pre.style.cssText = 'font-size:11px;opacity:.8;white-space:pre-wrap;margin:8px 0 0;user-select:text';
+  e.append(b, close, pre);
+}
+// "ResizeObserver loop ..." is a benign browser notice, not a failure: never show it.
+window.addEventListener('error', e => { if (/ResizeObserver loop/.test(e.message || '')) { e.stopImmediatePropagation(); return; } showError(e.message || String(e.error), e.error); });
+window.addEventListener('unhandledrejection', e => showError((e.reason && e.reason.message) || String(e.reason), e.reason));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDur = s => s == null ? '' : `${Math.floor(s/60)}:${String(Math.round(s%60)).padStart(2,'0')}`;
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+// display names derived from the game's own file names
+const FIGHTER = {zac:'Zack',tin:'Tina',jan:'Jann Lee',kte:'Ein',ryu:'Ryu',kas:'Kasumi',gen:'Gen Fu',hik:'Helena',bay:'Leon',
+  bas:'Bass',mam:'Mama',lei:'Leifang',aya:'Ayane',wba:'Young Bass',lor:'Loran',tng:'Tengu',yti:'Young Tina',pdg:'Dog',sam:'Bayman'};
+
+const TABS = [
+  ['game', 'Gameplay'], ['menu', 'Menu'], ['fighters', 'Fighters'], ['levels', 'Levels'], ['images', 'Images'], ['textures', 'Textures'],
+  ['music', 'Music'], ['sound', 'Sound'], ['video', 'FMV'], ['icons', 'Icons'],
+];
+let manifest = { assets: [] };
+let current = null, cleanup = null;
+
+if (store.get('doa2-theme')) document.documentElement.dataset.theme = store.get('doa2-theme');
+$('#theme').onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; store.set('doa2-theme', r.dataset.theme); };
+
+const assetsOf = {
+  game: () => manifest.assets.filter(a => a.kind === 'game'),
+  menu: () => manifest.assets.filter(a => a.kind === 'menu'),
+  fighters: () => manifest.assets.filter(a => a.kind === 'model' && a.group.startsWith('Characters/')),
+  levels: () => manifest.assets.filter(a => a.kind === 'stage'),
+  images: () => manifest.assets.filter(a => a.kind === 'image'),
+  textures: () => manifest.assets.filter(a => a.kind === 'texset'),
+  music: () => manifest.assets.filter(a => a.kind === 'music'),
+  sound: () => manifest.assets.filter(a => a.kind === 'audio'),
+  video: () => manifest.assets.filter(a => a.kind === 'video'),
+  icons: () => manifest.assets.filter(a => a.kind === 'icon'),
+};
+
+async function boot() {
+  try { manifest = await (await fetch('manifest.json', { cache: 'no-store' })).json(); }
+  catch { $('#main').innerHTML = '<div class="empty">Could not load manifest.json. Start the gallery with <code>doa2conv serve out</code>.</div>'; return; }
+  const tabs = TABS.filter(([k]) => assetsOf[k]().length);
+  $('#tabs').innerHTML = tabs.map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('');
+  $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.k); };
+  const [want, item] = (location.hash || '').slice(1).split('/');
+  if (want === 'levels' && item) store.set('doa2-stage', item);
+  show(tabs.some(t => t[0] === want) ? want : (tabs[0] || [''])[0]);
+}
+
+function show(tab) {
+  if (cleanup) { cleanup(); cleanup = null; }
+  current = tab;
+  history.replaceState(null, '', '#' + tab);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.k === tab));
+  const main = $('#main');
+  main.innerHTML = '';
+  if (tab === 'game') gameTab(main);
+  else if (tab === 'menu') menuTab(main);
+  else if (tab === 'fighters') fighters(main);
+  else if (tab === 'levels') levels(main);
+  else browse(main, tab);
+}
+
+// ------------------------------------------------------------------ shared 3D viewport
+let THREE, GLTFLoader, OrbitControls;
+async function three() {
+  if (!THREE) try {
+    THREE = await import('three');
+    ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'));
+    ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+  } catch (e) {
+    showError('Could not load the 3D library from cdn.jsdelivr.net (' + e.message + '). The 3D views need an internet connection.');
+    throw e;
+  }
+}
+
+function makeViewport(wrap, opts = {}) {
+  const el = document.createElement('div'); el.className = 'vp'; el.tabIndex = 0; wrap.appendChild(el);
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: !!opts.logDepth }); }
+  catch (e) { showError('WebGL is not available in this browser (' + e.message + '). Enable hardware acceleration or try Chrome/Firefox.'); throw e; }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.domElement.style.cssText = 'display:block;width:100%;height:100%';
+  el.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue('--vp').trim() || '#2b2f36');
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 20000);
+  const clock = new THREE.Clock();
+  const ticks = new Set();
+  // Resize only the drawing buffer (the canvas is sized by CSS), and do it on the next frame,
+  // so the observer never changes layout inside its own callback.
+  let sized = '';
+  const size = () => {
+    const w = el.clientWidth || 1, h = el.clientHeight || 1;
+    if (sized === w + 'x' + h) return;
+    sized = w + 'x' + h;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  };
+  let pending = 0;
+  const ro = new ResizeObserver(() => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; size(); }); });
+  ro.observe(el); size();
+  let raf = 0;
+  const loop = () => { raf = requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), 0.1); ticks.forEach(f => f(dt)); renderer.render(scene, camera); };
+  loop();
+  return { el, renderer, scene, camera, ticks, dispose() { cancelAnimationFrame(raf); ro.disconnect(); disposeTree(scene); renderer.dispose(); } };
+}
+
+function disposeTree(obj) {
+  obj.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) [].concat(o.material).forEach(m => { for (const k in m) if (m[k] && m[k].isTexture) m[k].dispose(); m.dispose(); });
+  });
+}
+
+const gltfCache = new Map();
+function loadGltf(url) {
+  if (!gltfCache.has(url)) gltfCache.set(url, new GLTFLoader().loadAsync(url).catch(e => { gltfCache.delete(url); throw e; }));
+  return gltfCache.get(url);
+}
+
+function setAlphaCutout(root, on) {
+  root.traverse(o => o.material && [].concat(o.material).forEach(m => {
+    if (m.userData.origAlphaTest === undefined) m.userData.origAlphaTest = m.alphaTest;
+    m.alphaTest = on ? m.userData.origAlphaTest : 0; m.needsUpdate = true;
+  }));
+}
+
+function check(label, init, fn) {
+  const l = document.createElement('label'); const c = document.createElement('input'); c.type = 'checkbox'; c.checked = init;
+  c.onchange = () => fn(c.checked); l.append(c, document.createTextNode(label)); return l;
+}
+
+// ------------------------------------------------------------------ Menu (replays the game's own menu draw lists)
+// ------------------------------------------------------------------ Gameplay
+// The game's own executable runs in a Web Worker (the `ee` WebAssembly core: an R5900 interpreter with
+// the PS2 library calls replaced, docs/formats/game.md). Every frame it reports what the game drew:
+// the 2D GIF records, every psp chunk draw with its VU0 matrix, both fighters' bone matrices, the
+// camera and the sound calls. This tab renders that with the converted assets.
+const PAD = { up: 0x1000, right: 0x2000, down: 0x4000, left: 0x8000, start: 0x0800, select: 0x0100,
+  l2: 0x0001, r2: 0x0002, l1: 0x0004, r1: 0x0008, triangle: 0x0010, circle: 0x0020, cross: 0x0040, square: 0x0080 };
+const GAME_KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'start', ShiftRight: 'select',
+  KeyZ: 'square', KeyX: 'cross', KeyC: 'circle', KeyS: 'triangle', KeyA: 'l1', KeyD: 'r1', KeyQ: 'l2', KeyE: 'r2' };
+// standard Gamepad API layout -> PS2 buttons
+const GAMEPAD = ['cross', 'circle', 'square', 'triangle', 'l1', 'r1', 'l2', 'r2', 'select', 'start', null, null, 'up', 'down', 'left', 'right'];
+
+const GAME_WORKER = `
+let ex, mem, paths, cache = new Map(), pad = [0, 0], running = false, timer = 0, base = '';
+const dec = new TextDecoder();
+function fetchSync(url) {
+  const x = new XMLHttpRequest(); x.open('GET', url, false); x.responseType = 'arraybuffer'; x.send();
+  if (x.status !== 200) throw new Error(url + ': HTTP ' + x.status);
+  return new Uint8Array(x.response);
+}
+function file(idx) {
+  if (!cache.has(idx)) { const p = paths[idx]; cache.set(idx, p ? fetchSync(base + 'game/files/' + p) : new Uint8Array(0)); postMessage({ type: 'load', path: p }); }
+  return cache.get(idx);
+}
+function frame() {
+  const t = performance.now();
+  ex.ee_set_pad(0, pad[0]); ex.ee_set_pad(1, pad[1]);
+  const r = ex.ee_step();
+  const json = dec.decode(new Uint8Array(mem.buffer, ex.ee_frame_json(), ex.ee_frame_json_len()));
+  postMessage({ type: 'frame', json, ms: performance.now() - t, r });
+}
+onmessage = async e => {
+  const m = e.data;
+  if (m.type === 'pad') pad[m.port] = m.buttons;
+  if (m.type === 'pause') running = false;
+  if (m.type === 'run') { running = true; }
+  if (m.type === 'init') {
+    try {
+      base = m.base;
+      paths = (await (await fetch(base + 'game/game.json')).json()).paths;
+      const elf = new Uint8Array(await (await fetch(base + 'game/SLPS_250.26')).arrayBuffer());
+      const env = {
+        host_file_size: idx => file(idx).length,
+        host_file_read: (idx, dst) => { const d = file(idx); new Uint8Array(mem.buffer, dst, d.length).set(d); return d.length; },
+        host_log: (p, n) => postMessage({ type: 'log', text: dec.decode(new Uint8Array(mem.buffer, p, n)) }),
+      };
+      const { instance } = await WebAssembly.instantiate(await (await fetch(base + 'game/ee.wasm')).arrayBuffer(), { env });
+      ex = instance.exports; mem = ex.memory;
+      const p = ex.ee_alloc(elf.length); new Uint8Array(mem.buffer, p, elf.length).set(elf);
+      const rc = ex.ee_init(p, elf.length);
+      postMessage({ type: 'ready', rc });
+      running = true;
+      // 60 frames per second, catching up at most 4 frames when the tab lags
+      let next = performance.now();
+      const tick = () => {
+        const now = performance.now();
+        let n = 0;
+        while (running && now >= next && n < 4) { frame(); next += 1000 / 60; n++; }
+        if (!running || now - next > 200) next = now;
+        timer = setTimeout(tick, Math.max(0, next - performance.now()));
+      };
+      tick();
+    } catch (err) { postMessage({ type: 'error', text: String(err && err.stack || err) }); }
+  }
+};`;
+
+async function gameTab(main) {
+  main.innerHTML = `<div id="menuwrap"><div id="menuscreen"><canvas id="gamecv" tabindex="0" style="position:absolute;inset:0;width:100%;height:100%;outline:none"></canvas></div>
+    <div id="menustart">Click to start the game</div>
+    <div id="menubar"><span id="gstatus">Loading...</span></div>
+    <div id="menuhint">Arrows: d-pad | Z: square | X: cross | C: circle | S: triangle | A/D: L1/R1 | Q/E: L2/R2 | Enter: START | gamepads work too</div></div>`;
+  const asset = assetsOf.game()[0];
+  const meta = await (await fetch('game/game.json')).json();
+  if (current !== 'game') return;
+  await three();
+  if (current !== 'game') return;
+  const replay = location.hash.includes('replay') || !asset.meta.wasm;
+  const status = t => { const el = $('#gstatus'); if (el) el.textContent = t; };
+  const fw = 640, fh = 448, K = 2;
+  const cv = $('#gamecv'), cx = cv.getContext('2d');
+  cv.width = fw * K; cv.height = fh * K;
+  const sprites = spriteRenderer(128);
+  const wrap = $('#menuwrap'), box = $('#menuscreen');
+  let fitted = '';
+  const r = new THREE.WebGLRenderer({ antialias: true });
+  r.setPixelRatio(Math.min(devicePixelRatio, 2));
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  function fit() {
+    const W = wrap.clientWidth, H = wrap.clientHeight, k = W + 'x' + H;
+    if (k === fitted) return;
+    fitted = k;
+    const w = Math.round(Math.min(W, H * 4 / 3)), h = Math.round(w * 3 / 4);
+    box.style.width = w + 'px'; box.style.height = h + 'px';
+    r.setSize(w, h, false);
+  }
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x50586a, 1.8));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(2, 5, -3); scene.add(sun);
+  const cam = new THREE.PerspectiveCamera(35.5, 4 / 3, 0.1, 5000);
+
+  // ---- chunk instances (stage, effects, items): one template per (psp, chunk), pooled clones
+  const libs = new Map(), pools = new Map();
+  const dbgHide = new Set();
+  function lib(file) {
+    if (!libs.has(file)) {
+      const ent = { nodes: null };
+      libs.set(file, ent);
+      loadGltf('models/chunks/' + file.replace(/^dat\//, '').replace(/\.psp$/, '.glb')).then(g => {
+        const nodes = new Map();
+        g.scene.children.forEach(o => {
+          o.traverse(m => {
+            if (!m.isMesh) return;
+            const s = m.material;
+            if (m.geometry.attributes.color) m.material = new THREE.MeshBasicMaterial({ map: s.map, vertexColors: true, transparent: s.transparent, alphaTest: s.alphaTest, side: THREE.DoubleSide, depthWrite: s.depthWrite });
+            else s.side = THREE.DoubleSide;
+          });
+          nodes.set(o.name, o);
+        });
+        ent.nodes = nodes;
+      }).catch(e => console.warn('chunks', file, e));
+    }
+    return libs.get(file);
+  }
+  function placeChunks(draws) {
+    for (const p of pools.values()) p.used = 0;
+    for (const d of draws) {
+      if (d.file.startsWith('dat/char/') || d.chunk == null) continue;
+      const L = lib(d.file);
+      if (!L.nodes) continue;
+      const tpl = L.nodes.get('c' + d.chunk);
+      if (!tpl) continue;
+      const key = d.file + '#' + d.chunk;
+      if (dbgHide.has(key)) continue;
+      let pool = pools.get(key);
+      if (!pool) { pool = { list: [], used: 0 }; pools.set(key, pool); }
+      let o = pool.list[pool.used];
+      if (!o) {
+        o = tpl.clone(true); o.matrixAutoUpdate = false; scene.add(o); pool.list.push(o);
+        // own materials, so the game's per-draw fade (f12) can be applied per instance
+        o.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.userData.op = m.material.opacity; m.userData.tr = m.material.transparent; m.userData.dw = m.material.depthWrite; } });
+      }
+      pool.used++;
+      // A1/A2/A3/B/D entries take a fade in f12 (0x2AF468: skipped when < 0, else the VU1 material alpha)
+      const fade = d.fn !== '0x2ae890' && typeof d.f12 === 'number' ? Math.max(0, Math.min(1, d.f12)) : 1;
+      if (o.userData.fade !== fade) {
+        o.userData.fade = fade;
+        o.traverse(m => { if (m.isMesh) { m.material.opacity = m.userData.op * fade; m.material.transparent = m.userData.tr || fade < 1; m.material.depthWrite = fade < 1 ? false : m.userData.dw; } });
+      }
+      if (fade <= 0) { pool.used--; continue; }
+      o.matrix.fromArray(d.m);           // row-vector matrix (p * M) == column-major array
+      o.matrixWorldNeedsUpdate = true;
+      o.visible = true;
+    }
+    for (const p of pools.values()) for (let i = p.used; i < p.list.length; i++) p.list[i].visible = false;
+  }
+
+  // ---- fighters: converted skinned costume, every joint set to the game's bone matrix
+  const fighters = [null, null];
+  let SkeletonUtils = null;
+  async function fighter(p, id) {
+    const f = fighters[p];
+    if (f && f.id === id) return f;
+    if (f && f.root) scene.remove(f.root);
+    const ent = { id, root: null, bones: null };
+    fighters[p] = ent;
+    try {
+      SkeletonUtils ||= await import('three/addons/utils/SkeletonUtils.js');
+      const g = await loadGltf(`models/char/${id}.glb`);
+      if (fighters[p] !== ent) return ent;
+      const root = SkeletonUtils.clone(g.scene);
+      // Flatten the skeleton: every joint becomes a direct child of the (identity) root and gets the
+      // game's world matrix as its own matrix, so three.js never recomputes it from the hierarchy.
+      const bones = [], found = [];
+      root.traverse(o => {
+        const k = meta.bones.indexOf(o.name);
+        if (k >= 0 && (o.isBone || o.type === 'Object3D' || o.isObject3D)) found.push([k, o]);
+        if (o.isMesh) o.frustumCulled = false;
+      });
+      for (const [k, o] of found) { root.add(o); o.matrixAutoUpdate = false; bones[k] = o; }
+      ent.root = root; ent.bones = bones;
+      scene.add(root);
+    } catch (e) { console.warn('fighter', id, e); }
+    return ent;
+  }
+  const near = (a, b) => Math.abs(a[12] - b[12]) + Math.abs(a[13] - b[13]) + Math.abs(a[14] - b[14]) < 1e-3;
+  function poseFighters(fr) {
+    if (!fr.bones || fr.bones.length < 2) { fighters.forEach(f => f && f.root && (f.root.visible = false)); return; }
+    // which costume belongs to which player: a rigid part drawn with that player's bone matrix
+    const owner = [null, null];
+    for (const d of fr.draws3d) {
+      if (!d.file.startsWith('dat/char/')) continue;
+      const id = d.file.split('/').pop().replace(/\.psp$/, '');
+      for (let p = 0; p < 2; p++) if (!owner[p] && fr.bones[p].some(m => near(m, d.m))) owner[p] = id;
+    }
+    for (let p = 0; p < 2; p++) {
+      if (!owner[p]) { if (fighters[p] && fighters[p].root) fighters[p].root.visible = false; continue; }
+      const f = fighters[p] && fighters[p].id === owner[p] ? fighters[p] : (fighter(p, owner[p]), fighters[p]);
+      if (!f.root) continue;
+      f.root.visible = true;
+      f.bones.forEach((b, k) => { if (b && fr.bones[p][k]) { b.matrix.fromArray(fr.bones[p][k]); b.matrixWorldNeedsUpdate = true; } });
+    }
+  }
+
+  // ---- sound: the game's sound-driver queue (0x3B35E8). Command bytes: FD 10 prog note slot vel = key on
+  // (vel 0 = key off), F9 01 .. = channel pan/volume. The queue's port picks the bank: 0/1 = fight_se1/2
+  // (loaded at boot), others = the bank IOP command 0xF01 loaded into that slot (flags & 0xFF).
+  const audio = { ok: false, music: null, musicId: null };
+  const ports = { 0: 'fight_se1', 1: 'fight_se2' };
+  function note(bank, prog, n, vel) {
+    const splits = ((meta.banks || {})[bank] || [])[prog];
+    if (!splits || !audio.ok) return;
+    const sp = splits.find(([lo, hi]) => lo <= n && n <= hi);
+    if (!sp) return;
+    for (const i of sp[2]) {
+      const a = new Audio(`audio/bank/${bank}/${bank}_${String(i).padStart(3, '0')}.ogg`);
+      a.volume = Math.min(1, vel / 127);
+      a.play().catch(() => {});
+    }
+  }
+  function bgm(id) {
+    if (audio.musicId === id) return;
+    audio.musicId = id;
+    if (audio.music) { audio.music.pause(); audio.music = null; }
+    const name = meta.bgm[id];
+    if (name && audio.ok) { const m = new Audio(`music/${name}.ogg`); m.loop = true; m.volume = 0.6; m.play().catch(() => {}); audio.music = m; }
+  }
+  function events(evs) {
+    for (const e of evs || []) {
+      if (e.kind === 'sq') {
+        const [, port, , b0, , prog, n, , vel] = e.args;
+        if (b0 === 0xFD && vel > 0 && ports[port]) note(ports[port], prog, n, vel);
+      } else if (e.kind === 'iop' && e.args[0] === 0xF01) {
+        const path = meta.paths[e.args[1]] || '';
+        if (path.endsWith('.bd')) ports[e.args[2] & 0xff] = path.split('/').pop().slice(0, -3);
+      } else if (e.kind === 'bgm') bgm(e.args[0] | 0);
+    }
+  }
+
+  // ---- render one game frame
+  let last = null;
+  window.__game = { fighters, pools, scene, hide: dbgHide, cx: () => cx, get last() { return last; } };
+  function render(fr) {
+    fit();
+    cx.setTransform(K, 0, 0, K, 0, 0);
+    cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = 1;
+    cx.fillStyle = '#000'; cx.fillRect(0, 0, fw, fh);
+    const has3d = fr.draws3d && fr.draws3d.length > 0;
+    if (has3d) {
+      placeChunks(fr.draws3d);
+      poseFighters(fr);
+      const c = fr.cam;
+      cam.fov = c.fov > 1 ? c.fov : 35.5; cam.updateProjectionMatrix();
+      cam.position.set(...c.eye); cam.up.set(0, 1, 0); cam.lookAt(...c.tgt);
+      r.render(scene, cam);
+      cx.drawImage(r.domElement, 0, 0, fw, fh);
+    }
+    sprites.draw(cx, fr.draws2d || [], has3d);
+  }
+
+  // ---- frame source
+  const pending = [];
+  let worker = null, stats = { ms: 0, n: 0 };
+  if (replay) {
+    status('Replay of recorded frames (the WebAssembly core is not built yet)');
+    const text = await (await fetch('game/sample.jsonl', { cache: 'no-store' })).text();
+    const frames = text.trim().split('\n').map(l => JSON.parse(l));
+    let i = 0;
+    const t = setInterval(() => { pending.push(frames[i]); if (!window.__game.freeze) i = (i + 1) % frames.length; }, 1000 / 60);
+    var stopSource = () => clearInterval(t);
+  } else {
+    const url = URL.createObjectURL(new Blob([GAME_WORKER], { type: 'text/javascript' }));
+    worker = new Worker(url);
+    worker.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'frame') { pending.push(m.json); stats.ms += m.ms; stats.n++; }
+      else if (m.type === 'ready') status('Running');
+      else if (m.type === 'load') status('Loading ' + m.path);
+      else if (m.type === 'log') console.log('[ee]', m.text);
+      else if (m.type === 'error') { status('Emulator error'); showError('The game core stopped: ' + m.text.split('\n')[0], { stack: m.text }); }
+    };
+    status('Booting the game...');
+    var stopSource = () => { worker.terminate(); URL.revokeObjectURL(url); };
+  }
+
+  // ---- input: keyboard and gamepads -> PS2 pad bits
+  const held = new Set();
+  const padBits = () => {
+    let b = 0;
+    for (const k of held) b |= PAD[GAME_KEYS[k]] || 0;
+    for (const gp of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+      if (!gp || gp.index !== 0) continue;
+      gp.buttons.forEach((x, i) => { if (x.pressed && GAMEPAD[i]) b |= PAD[GAMEPAD[i]]; });
+      const [ax, ay] = gp.axes;
+      if (ax < -0.5) b |= PAD.left; if (ax > 0.5) b |= PAD.right; if (ay < -0.5) b |= PAD.up; if (ay > 0.5) b |= PAD.down;
+    }
+    return b;
+  };
+  const onKey = e => {
+    if (!GAME_KEYS[e.code] || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    e.preventDefault();
+    if (e.type === 'keydown') held.add(e.code); else held.delete(e.code);
+  };
+  window.addEventListener('keydown', onKey); window.addEventListener('keyup', onKey);
+  window.addEventListener('blur', () => held.clear());
+  let lastPad = -1;
+
+  let raf = 0, lastStat = performance.now();
+  function loop(now) {
+    raf = requestAnimationFrame(loop);
+    const b = padBits();
+    if (worker && b !== lastPad) { worker.postMessage({ type: 'pad', port: 0, buttons: b }); lastPad = b; }
+    if (!pending.length) return;
+    // play every frame's sounds, draw only the newest frame
+    let fr = null;
+    while (pending.length) {
+      const x = pending.shift();
+      fr = typeof x === 'string' ? JSON.parse(x) : x;
+      events(fr.events);
+    }
+    last = fr;
+    try { render(fr); } catch (e) { console.error(e); }
+    if (worker && now - lastStat > 1000 && stats.n) {
+      status(`Running | scene ${fr.scene} | ${(stats.ms / stats.n).toFixed(1)} ms per game frame`);
+      stats = { ms: 0, n: 0 }; lastStat = now;
+    }
+  }
+  $('#menustart').onclick = () => {
+    audio.ok = true; $('#menustart').remove(); cv.focus();
+    if (worker) worker.postMessage({ type: 'init', base: new URL('.', location.href).href });
+  };
+  raf = requestAnimationFrame(loop);
+  cleanup = () => {
+    cancelAnimationFrame(raf); stopSource();
+    window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey);
+    if (audio.music) audio.music.pause();
+    disposeTree(scene); r.dispose();
+  };
+}
+
+// ------------------------------------------------------------------ GS sprite renderer (Menu + Gameplay)
+// Draws the 2D records captured from the game's GIF packets (docs/formats/menu.md section 7) into a 2D
+// canvas in 640x448 frame coordinates, with the GS blend modes and texture modulation.
+const SHEET_URL = (sheet, n) => `images/${sheet.replace(/^dat\//, '').replace(/\/sprite\.tgs$|\.tgs$/, '')}/sprite/sprite_${String(n).padStart(3, '0')}.png`;
+function spriteRenderer(scale = 128) {
+  const imgs = new Map(), tinted = new Map();
+  const img = (sheet, n) => {
+    const k = sheet + '#' + n;
+    if (!imgs.has(k)) { const im = new Image(); im.src = SHEET_URL(sheet, n); imgs.set(k, im); }
+    return imgs.get(k);
+  };
+  // texture modulate: texel * rgb / 128 (menu and HUD colours are <= 128, so a multiply is exact)
+  function tint(im, rgb, key) {
+    let c = tinted.get(key);
+    if (c) return c;
+    if (tinted.size > 3000) tinted.clear();
+    c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const g = c.getContext('2d');
+    g.drawImage(im, 0, 0);
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = `rgb(${rgb.map(v => Math.min(255, Math.round(v * 255 / scale))).join(',')})`;
+    g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(im, 0, 0);
+    tinted.set(key, c);
+    return c;
+  }
+  function draw(cx, fr, has3d) {
+    for (let i = 0; i < fr.length; i++) {
+      const sp = fr[i];
+      // With the 3D layer drawn: the frame clear (first opaque full-screen draw) happens before the 3D
+      // pass, and depth-tested sprites only fill pixels the 3D pass left empty.
+      if (has3d && (sp.ztest || (i === 0 && !sp.sheet && sp.blend === 'none'))) continue;
+      const bl = sp.blend || 'none';
+      if (bl !== 'none' && bl !== 'alpha' && bl !== 'add' && bl !== 'alpha_fix' && bl !== 'add_fix') continue; // e.g. abcd2201 = Cd: writes no colour
+      const [r, g, b, a] = sp.rgba || [scale, scale, scale, scale];
+      const al = bl === 'none' ? 1 : bl.endsWith('_fix') ? (sp.fix ?? scale) / scale : a / scale;
+      if (al <= 0) continue;
+      cx.globalAlpha = Math.min(1, al);
+      cx.globalCompositeOperation = bl.startsWith('add') ? 'lighter' : 'source-over';
+      const [x0, y0, x1, y1] = sp.rect;
+      cx.save();
+      if (sp.scissor) { const [sx0, sy0, sx1, sy1] = sp.scissor; cx.beginPath(); cx.rect(sx0, sy0, sx1 - sx0 + 1, sy1 - sy0 + 1); cx.clip(); }
+      if (!sp.sheet) {
+        // untextured sprite: flat vertex colour (0..255)
+        cx.fillStyle = `rgb(${r},${g},${b})`;
+        cx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+        cx.restore(); continue;
+      }
+      const im = img(sp.sheet, sp.image);
+      if (!im.complete || !im.naturalWidth) { cx.restore(); continue; }
+      const src = (r === scale && g === scale && b === scale) ? im : tint(im, [r, g, b], sp.sheet + '#' + sp.image + '#' + r + ',' + g + ',' + b);
+      cx.imageSmoothingEnabled = sp.filter !== 'nearest';
+      const [u0, v0, u1, v1] = sp.uv;
+      const sx = Math.max(0, Math.min(u0, u1)), sy = Math.max(0, Math.min(v0, v1));
+      const sw = Math.min(Math.abs(u1 - u0) || 1, im.naturalWidth - sx), sh = Math.min(Math.abs(v1 - v0) || 1, im.naturalHeight - sy);
+      const dw = Math.abs(x1 - x0), dh = Math.abs(y1 - y0);
+      cx.translate(Math.min(x0, x1), Math.min(y0, y1));
+      if ((u1 < u0) !== (x1 < x0)) { cx.translate(dw, 0); cx.scale(-1, 1); }
+      if ((v1 < v0) !== (y1 < y0)) { cx.translate(0, dh); cx.scale(1, -1); }
+      if (sw > 0 && sh > 0) cx.drawImage(src, sx, sy, sw, sh, 0, 0, dw, dh);
+      cx.restore();
+    }
+  }
+  return { img, draw };
+}
+
+async function menuTab(main) {
+  main.innerHTML = `<div id="menuwrap"><div id="menuscreen"><canvas id="menucv" tabindex="0"></canvas></div>
+    <div id="menustart">Click to start (sound and music need a click first)</div>
+    <div id="menubar"><select id="menujump" title="Jump to a captured screen"></select><span id="menuname"></span></div>
+    <div id="menuhint">Arrows: move | Enter/Z: confirm (circle) | Esc/X/Backspace: back (cross) | Space: Start</div></div>`;
+  const asset = assetsOf.menu()[0];
+  let data;
+  try { data = await (await fetch(asset.files[0], { cache: 'no-store' })).json(); }
+  catch (e) { showError('Could not load the menu data: ' + e.message, e); return; }
+  if (current !== 'menu') return;
+  const [fw, fh] = data.framebuffer || [640, 448];
+  const scale = data.color_scale || 128;           // PS2 vertex colour / alpha 128 = 1.0
+  const cv = $('#menucv'), cx = cv.getContext('2d');
+  const K = 2;                                      // 2D canvas at 2x the PS2 frame
+  cv.width = fw * K; cv.height = fh * K;
+  const sprites = spriteRenderer(scale), img = sprites.img;
+  // frame start times (ticks) per screen: frames are run-length coded with `durations`
+  for (const scr of Object.values(data.screens)) {
+    const d = scr.durations || scr.frames.map(() => 1);
+    let t = 0; scr._t = d.map(n => (t += n) - n); scr._len = t;
+  }
+  const names = Object.keys(data.screens);
+  let state = data.start || (data.screens.title ? 'title' : names[0]), t0 = performance.now(), raf = 0, lastMode = '';
+  const jump = $('#menujump');
+  jump.innerHTML = names.map(k => `<option value="${esc(k)}">${esc(data.screens[k].name || k)}</option>`).join('');
+  const audio = { music: null, ctxOk: false };
+  function playSfx(sfx) {
+    if (!sfx || !audio.ctxOk) return;
+    const a = new Audio(`audio/bank/${sfx.bank}/${sfx.bank}_${String(sfx.index).padStart(3, '0')}.ogg`);
+    a.play().catch(() => {});
+  }
+  function setMusic(name) {
+    if (!audio.ctxOk) return;
+    if (audio.music && audio.music.dataset.name === name) return;
+    if (audio.music) { audio.music.pause(); audio.music = null; }
+    if (name) { const m = new Audio(`music/${name}.ogg`); m.loop = true; m.dataset.name = name; m.volume = 0.6; m.play().catch(() => {}); audio.music = m; }
+  }
+  // Keep the 4:3 screen box as large as the panel allows.
+  const wrap = $('#menuwrap'), box = $('#menuscreen');
+  let fitted = '';
+  function fit() {
+    const W = wrap.clientWidth, H = wrap.clientHeight, k = W + 'x' + H;
+    if (k === fitted) return;
+    fitted = k;
+    const w = Math.min(W, H * 4 / 3), h = w * 3 / 4;
+    box.style.width = w + 'px'; box.style.height = h + 'px';
+    bg.resize(w, h);
+  }
+  // 3D stage behind the menus: the converted stage glb (file coordinates) placed with the game's stage
+  // frame W (world = file * W) and seen through the camera the game's own code computed every frame
+  // (eye, target, vertical fov; look-at with +Y up), recorded by tools/gen_menu_bg.py.
+  const bg = (() => {
+    const B = data.backgrounds || {};
+    let r = null, scene, cam, cur = null, curKey = null, start = 0, failed = false, w0 = 640, h0 = 480;
+    const stages = new Map();
+    async function init() {
+      await three();
+      r = new THREE.WebGLRenderer({ antialias: true });
+      r.setPixelRatio(Math.min(devicePixelRatio, 2));
+      r.outputColorSpace = THREE.SRGBColorSpace;
+      r.setSize(w0, h0, false);
+      scene = new THREE.Scene(); scene.background = new THREE.Color(0);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x666666, 2.0));
+      cam = new THREE.PerspectiveCamera(35.5, 4 / 3, 0.1, 5000);
+    }
+    const ready = Object.keys(B).length ? init().catch(e => { failed = true; console.warn(e); }) : null;
+    function stage(name, W) {
+      if (stages.has(name)) return stages.get(name);
+      const ent = { root: null };
+      stages.set(name, ent);
+      loadGltf(`models/stage/${name}.glb`).then(g => {
+        const root = g.scene.clone(true);
+        root.traverse(o => {
+          if (!o.isMesh || !o.geometry.attributes.color) return;
+          const m = o.material;
+          o.material = new THREE.MeshBasicMaterial({ map: m.map, vertexColors: true, transparent: m.transparent, alphaTest: m.alphaTest, side: THREE.DoubleSide, depthWrite: m.depthWrite });
+        });
+        const holder = new THREE.Group();
+        holder.matrixAutoUpdate = false;
+        holder.matrix.fromArray(W);           // row-vector W == column-major array
+        holder.add(root);
+        ent.root = holder;
+      }).catch(e => console.warn('menu background', name, e));
+      return ent;
+    }
+    return {
+      resize(w, h) { w0 = Math.round(w); h0 = Math.round(h); if (r) r.setSize(w0, h0, false); },
+      reset() { start = performance.now(); },
+      draw(scr, now) {
+        const b = scr.bg && B[scr.bg];
+        if (!b || !ready || failed || !r) { return false; }
+        if (scr.bg !== curKey) {
+          // the camera keeps running when screens share one background track (mode select, options)
+          if (!cur || cur.stage !== b.stage || !(b.shared && B[curKey] && B[curKey].shared)) start = now;
+          curKey = scr.bg;
+        }
+        const ent = stage(b.stage, b.W);
+        if (!ent.root) return false;
+        if (cur !== ent) { if (cur && cur.root) scene.remove(cur.root); scene.add(ent.root); cur = ent; cur.stage = b.stage; }
+        const n = b.eye.length;
+        let i = Math.floor((now - start) / 1000 * (b.fps || 60));
+        i = b.loop ? ((i % n) + n) % n : Math.min(i, n - 1);
+        cam.fov = b.fov[i] || 35.5; cam.updateProjectionMatrix();
+        cam.position.set(...b.eye[i]); cam.up.set(0, 1, 0); cam.lookAt(...b.tgt[i]);
+        r.render(scene, cam);
+        return r.domElement;              // read back by drawImage in the same task, before the buffer is cleared
+      },
+      dispose() { if (r) { disposeTree(scene); r.dispose(); } },
+    };
+  })();
+  function frameAt(scr, now) {
+    let tick = Math.floor((now - t0) / 1000 * (scr.fps || 60));
+    if (scr.loop === false) tick = Math.min(tick, scr._len - 1); else tick %= scr._len;
+    let lo = 0, hi = scr._t.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (scr._t[m] <= tick) lo = m; else hi = m - 1; }
+    return scr.frames[lo] || [];
+  }
+  function draw(now) {
+    raf = requestAnimationFrame(draw);
+    const scr = data.screens[state];
+    if (!scr) return;
+    cx.setTransform(K, 0, 0, K, 0, 0);
+    cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = 1;
+    fit();
+    // The 3D pass goes into the same frame first, so additive and alpha sprites blend with it as on the GS.
+    const bg3 = bg.draw(scr, now);
+    cx.fillStyle = '#000'; cx.fillRect(0, 0, fw, fh);
+    if (bg3) cx.drawImage(bg3, 0, 0, fw, fh);
+    const fr = frameAt(scr, now);
+    sprites.draw(cx, fr, !!bg3);
+  }
+  function enter(next) {
+    state = next; t0 = performance.now();
+    const scr = data.screens[state];
+    if (state.startsWith('mode_select/')) lastMode = scr.name || '';
+    jump.value = state;
+    $('#menuname').textContent = scr.name || state;
+    setMusic(scr.music);
+  }
+  function go(next, input) {
+    playSfx((data.sfx[state] || {})[input]);
+    const link = (data.links || {})[state];
+    if (next === 'external:gameplay' || (input === 'confirm' && link && link.stage != null && !next)) {
+      if (link && link.stage != null) { store.set('doa2-stage', 'stage' + String(link.stage).padStart(2, '0')); show('levels'); }
+      return;
+    }
+    if (next === 'external:character_select') {
+      // Character select is not part of the capture. Modes that pick a stage continue to the
+      // captured stage select; the others open the Fighters tab.
+      if (/SPARRING|VERSUS|WATCH|TAG|TEAM/i.test(lastMode) && data.screens['stage_select/00'] && !state.startsWith('stage_select/')) { enter('stage_select/00'); return; }
+      if (state.startsWith('stage_select/') && input === 'cancel') { enter(Object.keys(data.screens).find(k => k.startsWith('mode_select/')) || state); return; }
+      show('fighters'); return;
+    }
+    if (!next || !data.screens[next]) return;
+    enter(next);
+  }
+  const keymap = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'confirm', KeyZ: 'confirm',
+    Escape: 'cancel', KeyX: 'cancel', Backspace: 'cancel', Space: 'start' };
+  const onKey = e => {
+    const input = keymap[e.code];
+    if (!input || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    e.preventDefault();
+    const tr = data.transitions[state] || {};
+    let next = tr[input];
+    if (!next && input === 'start') next = tr.confirm;
+    if (!next && input === 'confirm' && tr.start) next = tr.start;
+    go(next, input);
+  };
+  jump.onchange = () => { enter(jump.value); cv.focus(); };
+  $('#menustart').onclick = () => { audio.ctxOk = true; $('#menustart').remove(); setMusic(data.screens[state].music); cv.focus(); };
+  window.addEventListener('keydown', onKey);
+  enter(state);
+  raf = requestAnimationFrame(draw);
+  cleanup = () => { cancelAnimationFrame(raf); window.removeEventListener('keydown', onKey); if (audio.music) audio.music.pause(); bg.dispose(); };
+}
+
+// ------------------------------------------------------------------ Fighters
+async function fighters(main) {
+  main.innerHTML = `
+    <aside class="side" id="flist"></aside>
+    <div class="vpwrap" id="fwrap"><div class="status" id="fstatus">Loading 3D engine...</div>
+      <div class="hud" id="fhud"></div>
+      <div class="help">Drag: orbit | Right-drag: pan | Wheel: zoom | Space: play/pause | [ ]: previous/next move | , .: step frame</div></div>
+    <aside class="side right">
+      <div class="transport"><button id="play">Pause</button><button id="prev">Prev</button><button id="next">Next</button>
+        <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select></div>
+      <div class="transport"><input type="range" id="scrub" min="0" max="1" step="0.001" value="0"><span class="small" id="time">0.00s</span></div>
+      <input type="search" id="afilter" placeholder="Filter moves (e.g. 120)">
+      <div class="small" id="ainfo"></div>
+      <div class="animlist" id="alist"></div>
+    </aside>`;
+  const all = assetsOf.fighters();
+  const byChar = {};
+  all.forEach(a => (byChar[a.group.split('/')[1]] ||= []).push(a));
+  Object.values(byChar).forEach(v => v.sort((a, b) => a.name.localeCompare(b.name)));
+  const chars = Object.keys(byChar).sort((a, b) => (FIGHTER[a] || a).localeCompare(FIGHTER[b] || b));
+  let charId = store.get('doa2-char', chars[0]); if (!byChar[charId]) charId = chars[0];
+  let costume = null;
+
+  await three();
+  if (current !== 'fighters') return;
+  $('#fstatus').textContent = '';
+  const vp = makeViewport($('#fwrap'));
+  const { scene, camera } = vp;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x50586a, 2.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1.5, 3, 2.5); scene.add(sun);
+  const grid = new THREE.GridHelper(6, 24, 0x777777, 0x444a52); scene.add(grid);
+  const controls = new OrbitControls(camera, vp.renderer.domElement);
+  controls.target.set(0, 0.9, 0); camera.position.set(1.6, 1.3, 3.2); controls.update();
+
+  let model = null, mixer = null, action = null, clips = [], clipIdx = -1, paused = false, follow = true, pelvis = null;
+  const lastPelvis = new THREE.Vector3();
+
+  const hud = $('#fhud');
+  const title = document.createElement('span'); title.className = 'tag'; hud.appendChild(title);
+  hud.appendChild(check('Follow', true, v => follow = v));
+  hud.appendChild(check('Grid', true, v => grid.visible = v));
+  hud.appendChild(check('Alpha cutout', true, v => model && setAlphaCutout(model, v)));
+  hud.appendChild(check('Wireframe', false, v => model && model.traverse(o => o.material && [].concat(o.material).forEach(m => m.wireframe = v))));
+  const dl = document.createElement('a'); dl.className = 'btn'; dl.textContent = 'Download .glb'; dl.style.fontSize = '12px'; hud.appendChild(dl);
+
+  function renderList() {
+    $('#flist').innerHTML = '<h3>Fighters</h3>' + chars.map(c => `<a data-c="${c}" class="${c === charId ? 'on' : ''}">${esc(FIGHTER[c] || c)} <small>${byChar[c].length}</small></a>`).join('') +
+      `<h3>Costumes</h3><div class="chips">${byChar[charId].map(a => `<button data-n="${esc(a.name)}" class="${costume && a.name === costume.name ? 'on' : ''}">${esc(a.name.slice(3))}</button>`).join('')}</div>`;
+  }
+  $('#flist').onclick = e => {
+    const a = e.target.closest('a[data-c]'); const b = e.target.closest('button[data-n]');
+    if (a) { charId = a.dataset.c; store.set('doa2-char', charId); loadCostume(byChar[charId][0]); }
+    if (b) loadCostume(byChar[charId].find(x => x.name === b.dataset.n));
+  };
+
+  function renderAnims() {
+    const q = $('#afilter').value.trim().toLowerCase();
+    $('#alist').innerHTML = `<div data-i="-1" class="${clipIdx < 0 ? 'on' : ''}"><span>Bind pose</span></div>` +
+      clips.map((c, i) => (!q || c.name.toLowerCase().includes(q)) ? `<div data-i="${i}" class="${i === clipIdx ? 'on' : ''}"><span>${esc(c.name)}</span><small>${c.duration.toFixed(2)}s</small></div>` : '').join('');
+    const on = $('#alist .on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  }
+  $('#afilter').oninput = renderAnims;
+  $('#alist').onclick = e => { const d = e.target.closest('div[data-i]'); if (d) playClip(+d.dataset.i); };
+
+  function playClip(i) {
+    clipIdx = Math.max(-1, Math.min(clips.length - 1, i));
+    if (!mixer) return;
+    mixer.stopAllAction(); action = null;
+    if (clipIdx >= 0) {
+      action = mixer.clipAction(clips[clipIdx]); action.setLoop(THREE.LoopRepeat); action.play();
+      $('#scrub').max = clips[clipIdx].duration;
+    } else { model.traverse(o => o.isSkinnedMesh && o.skeleton.pose()); }
+    paused = false; $('#play').textContent = 'Pause';
+    if (pelvis) pelvis.getWorldPosition(lastPelvis);
+    renderAnims();
+  }
+
+  async function loadCostume(asset) {
+    costume = asset; renderList();
+    $('#fstatus').textContent = `Loading ${asset.name}...`;
+    title.textContent = `${FIGHTER[charId] || charId} | ${asset.name} | ${asset.meta.triangles} tris | ${asset.meta.height} m`;
+    dl.href = asset.files[0]; dl.download = '';
+    // moves live in the costume that carries animations; all costumes share the skeleton
+    const animAsset = byChar[charId].find(a => a.meta.animations > 0);
+    let g, ga;
+    try { [g, ga] = await Promise.all([loadGltf(asset.files[0]), animAsset ? loadGltf(animAsset.files[0]) : null]); }
+    catch (e) { $('#fstatus').textContent = 'Failed to load: ' + e.message; return; }
+    if (costume !== asset || current !== 'fighters') return;
+    if (model) { scene.remove(model); }
+    const prevName = clipIdx >= 0 && clips[clipIdx] ? clips[clipIdx].name : null;
+    model = g.scene; scene.add(model);
+    model.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+    pelvis = model.getObjectByName('pelvis');
+    mixer = new THREE.AnimationMixer(model);
+    clips = ga ? ga.animations : [];
+    $('#ainfo').textContent = clips.length ? `${clips.length} moves${asset.meta.note ? '. ' + asset.meta.note.split(';').slice(1).join(';').trim() : ''}` : 'No moves found for this fighter.';
+    $('#fstatus').textContent = '';
+    const keep = prevName ? clips.findIndex(c => c.name === prevName) : -1;
+    playClip(keep >= 0 ? keep : (clips.length ? 0 : -1));
+  }
+
+  $('#play').onclick = () => { paused = !paused; $('#play').textContent = paused ? 'Play' : 'Pause'; };
+  $('#prev').onclick = () => playClip(clipIdx - 1);
+  $('#next').onclick = () => playClip(clipIdx + 1);
+  $('#speed').onchange = () => mixer && (mixer.timeScale = +$('#speed').value);
+  $('#scrub').oninput = () => { if (action) { paused = true; $('#play').textContent = 'Play'; action.time = +$('#scrub').value; mixer.update(0); } };
+  const onKey = e => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.code === 'Space') { e.preventDefault(); $('#play').click(); }
+    else if (e.key === '[') playClip(clipIdx - 1);
+    else if (e.key === ']') playClip(clipIdx + 1);
+    else if ((e.key === ',' || e.key === '.') && action) { paused = true; $('#play').textContent = 'Play'; action.time = Math.max(0, action.time + (e.key === '.' ? 1 : -1) / 30); mixer.update(0); }
+  };
+  document.addEventListener('keydown', onKey);
+
+  const tmp = new THREE.Vector3();
+  vp.ticks.add(dt => {
+    if (mixer) mixer.update(paused ? 0 : dt * 1);
+    if (action) { $('#scrub').value = action.time; $('#time').textContent = action.time.toFixed(2) + 's'; }
+    if (follow && pelvis) {
+      pelvis.getWorldPosition(tmp);
+      const d = tmp.clone().sub(lastPelvis); d.y = 0;
+      camera.position.add(d); controls.target.add(d); lastPelvis.copy(tmp);
+      grid.position.x = Math.round(tmp.x); grid.position.z = Math.round(tmp.z);
+    }
+    controls.update();
+  });
+
+  renderList();
+  loadCostume(byChar[charId][0]);
+  cleanup = () => { document.removeEventListener('keydown', onKey); vp.dispose(); };
+}
+
+// ------------------------------------------------------------------ Levels (free fly)
+async function levels(main) {
+  main.innerHTML = `
+    <aside class="side" id="llist"></aside>
+    <div class="vpwrap" id="lwrap"><div class="status" id="lstatus">Loading 3D engine...</div>
+      <div class="hud" id="lhud"></div>
+      <div class="help" id="lhelp"></div></div>`;
+  const stages = assetsOf.levels().sort((a, b) => a.name.localeCompare(b.name));
+  let cur = store.get('doa2-stage', stages[0].name);
+  if (!stages.some(s => s.name === cur)) cur = stages[0].name;
+  const stageLabel = s => (s.meta.title ? s.meta.title : 'Stage') + ' ' + s.name.replace('stage', '');
+  $('#llist').innerHTML = '<h3>Levels</h3>' + stages.map(s => `<a data-n="${esc(s.name)}" title="${esc(s.name)}"><span>${esc(s.meta.title || s.name)}</span> <small>${s.name.replace('stage', '#')}</small></a>`).join('');
+
+  await three();
+  if (current !== 'levels') return;
+  $('#lstatus').textContent = '';
+  const vp = makeViewport($('#lwrap'), { logDepth: true });
+  const { scene, camera, el } = vp;
+  camera.near = 0.05; camera.far = 100000; camera.updateProjectionMatrix();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x404858, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(30, 60, 20); scene.add(sun);
+  const orbit = new OrbitControls(camera, vp.renderer.domElement);
+  orbit.enableDamping = true;
+
+  let level = null, mode = 'orbit', speed = +store.get('doa2-flyspeed', 6), yaw = 0, pitch = 0, home = null;
+  const keys = new Set();
+  const hud = $('#lhud');
+  const title = document.createElement('span'); title.className = 'tag'; hud.appendChild(title);
+  const modeBtn = document.createElement('button'); modeBtn.style.fontSize = '12px'; hud.appendChild(modeBtn);
+  const resetBtn = document.createElement('button'); resetBtn.style.fontSize = '12px'; resetBtn.textContent = 'Reset view (R)'; hud.appendChild(resetBtn);
+  const pos = document.createElement('span'); pos.className = 'tag'; hud.appendChild(pos);
+  hud.appendChild(check('Baked lighting only', true, v => level && applyLighting(level, v)));
+  hud.appendChild(check('Wireframe', false, v => level && level.traverse(o => o.material && [].concat(o.material).forEach(m => m.wireframe = v))));
+  const dl = document.createElement('a'); dl.className = 'btn'; dl.textContent = 'Download .glb'; dl.style.fontSize = '12px'; hud.appendChild(dl);
+
+  function applyLighting(root, baked) {
+    // pre-lit stage geometry (vertex colours) looks right unlit; lit geometry keeps PBR shading
+    root.traverse(o => {
+      if (!o.isMesh || !o.geometry.attributes.color) return;
+      o.userData.std ||= o.material;
+      if (baked) {
+        const s = o.userData.std;
+        o.userData.basic ||= new THREE.MeshBasicMaterial({ map: s.map, vertexColors: true, transparent: s.transparent, alphaTest: s.alphaTest, side: THREE.DoubleSide, depthWrite: s.depthWrite });
+        o.material = o.userData.basic;
+      } else o.material = o.userData.std;
+    });
+  }
+
+  // Frame the fighting area: robust bounds of the geometry near the origin (ignores sky domes and
+  // far scenery), then look at it from a raised 3/4 angle.
+  function overview(root) {
+    const xs = [], ys = [], zs = [], v = new THREE.Vector3();
+    root.updateMatrixWorld(true);
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const p = o.geometry.attributes.position, step = Math.max(1, Math.floor(p.count / 4000));
+      for (let i = 0; i < p.count; i += step) {
+        v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+        if (Math.abs(v.x) < 60 && Math.abs(v.z) < 60) { xs.push(v.x); ys.push(v.y); zs.push(v.z); }
+      }
+    });
+    const q = (a, f) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(f * s.length))]; };
+    const cx = (q(xs, 0.05) + q(xs, 0.95)) / 2, cz = (q(zs, 0.05) + q(zs, 0.95)) / 2;
+    const floor = q(ys, 0.25);
+    const span = Math.max(8, Math.min(60, Math.max(q(xs, 0.95) - q(xs, 0.05), q(zs, 0.95) - q(zs, 0.05))));
+    let target = new THREE.Vector3(cx, floor + 1, cz);
+    // Fighters start around the origin: aim at the floor right below it when there is one.
+    // (A ray from below would hit nothing; cast down from just above the usual floor heights.)
+    for (const y0 of [2, 6, 15]) {
+      const meshesO = []; root.traverse(o => { if (o.isMesh) meshesO.push(o); });
+      const r0 = new THREE.Raycaster(new THREE.Vector3(0, y0, 0), new THREE.Vector3(0, -1, 0), 0, y0 + 20);
+      const h = r0.intersectObjects(meshesO, false);
+      if (h.length) { target = new THREE.Vector3(0, h[0].point.y + 1, 0); break; }
+    }
+    // Indoor stages: stay below the ceiling and in front of walls (raycast against the level).
+    const meshes = []; root.traverse(o => { if (o.isMesh) meshes.push(o); });
+    const ray = new THREE.Raycaster();
+    const firstHit = (from, dir, max) => {
+      ray.set(from, dir); ray.near = 0.05; ray.far = max;
+      const h = ray.intersectObjects(meshes, false); return h.length ? h[0].distance : Infinity;
+    };
+    let height = span * 0.45;
+    // A real ceiling covers the arena; a tree or lamp above the centre does not. Cast a 3x3 grid
+    // of upward rays and only treat the stage as indoors when most of them hit.
+    const ups = [];
+    for (const dx of [-1, 0, 1]) for (const dz of [-1, 0, 1]) {
+      const off = Math.min(span * 0.25, 3); // stay inside the room around the fighters
+      ups.push(firstHit(target.clone().add(new THREE.Vector3(dx * off, 0, dz * off)), new THREE.Vector3(0, 1, 0), height * 1.5));
+    }
+    const hits = ups.filter(d => d < Infinity).sort((a, b) => a - b);
+    if (hits.length >= 6) height = Math.max(1.2, hits[Math.floor(hits.length / 2)] * 0.6);
+    // Score candidate views (8 directions x 3 heights): cast a grid of rays through each view and
+    // reward geometry seen at a useful distance, penalise surfaces right in front of the lens and
+    // empty background. Keeps the camera out of walls, props and voids on every stage layout.
+    const want = span * 0.83;
+    const scoreView = (eye, tgt) => {
+      const fwd = tgt.clone().sub(eye).normalize();
+      const dT = eye.distanceTo(tgt);
+      const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+      const upv = new THREE.Vector3().crossVectors(right, fwd);
+      let sc = 0;
+      for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) {
+        const d = fwd.clone().addScaledVector(right, i * 0.22).addScaledVector(upv, j * 0.18).normalize();
+        const h = firstHit(eye, d, span * 4);
+        // a ray stopped well short of the arena means something is in the way; a hit only counts
+        // when it lands at fighting height (roof tops and upper structures are not the arena)
+        if (h < 0.55 * dT) sc -= 2;
+        else if (h < Infinity) { const y = eye.y + d.y * h; sc += y < tgt.y + 4 ? 1 : -0.5; }
+        else sc -= 0.5;
+      }
+      return sc;
+    };
+    const search = (tgt) => {
+      let bst = null;
+      // relative heights plus standing-height views (target is already 1 m above the floor)
+      for (const lift of [height, height * 1.8, height * 0.5, 0.7, 1.6]) {
+        const lifted = tgt.clone().add(new THREE.Vector3(0, Math.max(0.6, lift), 0));
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2 + 0.44;
+          const dir = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+          const clear = firstHit(lifted, dir, want);
+          const back = clear < Infinity ? Math.max(1.5, Math.min(want, clear * 0.85)) : want;
+          const eye = lifted.clone().addScaledVector(dir, back);
+          // steep top-down views hide the room: penalise looking down more than ~50 degrees
+          const steep = (eye.y - tgt.y) / Math.max(0.1, Math.hypot(eye.x - tgt.x, eye.z - tgt.z));
+          const sc = scoreView(eye, tgt) + back / want - (steep > 1.2 ? 3 : 0); // prefer the fuller distance on ties
+          if (!bst || sc > bst.sc) bst = { sc, eye, target: tgt };
+        }
+      }
+      return bst;
+    };
+    let best = search(target);
+    // No good viewpoint at the centre (e.g. the origin is inside a corridor): try other floor points
+    // around it before giving up on an interior view.
+    if (best.sc < 4) {
+      for (const gx of [-1, 0, 1]) for (const gz of [-1, 0, 1]) {
+        if (!gx && !gz) continue;
+        const probe = new THREE.Vector3(target.x + gx * span * 0.35, target.y + 3, target.z + gz * span * 0.35);
+        const down = firstHit(probe, new THREE.Vector3(0, -1, 0), 10);
+        if (down === Infinity) continue;
+        const cand = search(new THREE.Vector3(probe.x, probe.y - down + 1, probe.z));
+        if (cand.sc > best.sc) best = cand;
+      }
+      target = best.target;
+    }
+    const eye = best.eye;
+    return { target, eye, span };
+  }
+
+  function setMode(m) {
+    mode = m;
+    orbit.enabled = m === 'orbit';
+    if (m === 'fly') {
+      // start flying from the current view
+      const d = new THREE.Vector3(); camera.getWorldDirection(d);
+      yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+    } else {
+      const d = new THREE.Vector3(); camera.getWorldDirection(d);
+      orbit.target.copy(camera.position).addScaledVector(d, home ? home.span * 0.5 : 10);
+    }
+    modeBtn.textContent = m === 'orbit' ? 'Mode: Orbit (F to fly)' : 'Mode: Fly (F for orbit)';
+    $('#lhelp').textContent = m === 'orbit'
+      ? 'Drag: rotate | Right-drag: pan | Wheel: zoom | F: switch to fly | R: reset view'
+      : 'W A S D: move | Q E: down/up | Drag: look | Shift: fast | Wheel: speed | F: orbit | R: reset';
+  }
+  function reset() {
+    if (!home) return;
+    camera.position.copy(home.eye); orbit.target.copy(home.target); camera.lookAt(home.target); orbit.update();
+    speed = Math.max(2, home.span / 6);
+    if (mode === 'fly') setMode('fly');
+  }
+  modeBtn.onclick = () => setMode(mode === 'orbit' ? 'fly' : 'orbit');
+  resetBtn.onclick = reset;
+  const fitBtn = document.createElement('button'); fitBtn.style.fontSize = '12px'; fitBtn.textContent = 'Whole stage'; hud.insertBefore(fitBtn, pos);
+  fitBtn.onclick = () => {
+    if (!level) return;
+    // frame everything except a huge sky dome: robust bounds over all geometry
+    const b = new THREE.Box3().setFromObject(level), c = b.getCenter(new THREE.Vector3()), r = Math.min(b.getSize(new THREE.Vector3()).length() / 2, 400);
+    setMode('orbit'); orbit.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(r * 0.5, r * 0.6, r)); orbit.update();
+  };
+
+  async function load(name) {
+    cur = name; store.set('doa2-stage', name);
+    history.replaceState(null, '', '#levels/' + name);
+    document.querySelectorAll('#llist a').forEach(a => a.classList.toggle('on', a.dataset.n === name));
+    const s = stages.find(x => x.name === name);
+    $('#lstatus').textContent = `Loading ${name}...`;
+    title.textContent = `${stageLabel(s)} | ${s.meta.triangles} tris`;
+    dl.href = s.files[0]; dl.download = '';
+    let g;
+    try { g = await new GLTFLoader().loadAsync(s.files[0], e => { if (e.total) $('#lstatus').textContent = `Loading ${name}... ${Math.round(100 * e.loaded / e.total)}%`; }); }
+    catch (e) { $('#lstatus').textContent = 'Failed to load: ' + e.message; showError('Could not load ' + name + ': ' + e.message, e); return; }
+    if (cur !== name || current !== 'levels') { disposeTree(g.scene); return; }
+    if (level) { scene.remove(level); disposeTree(level); }
+    level = g.scene; scene.add(level);
+    level.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+    $('#lstatus').textContent = '';
+    try { applyLighting(level, true); } catch (e) { showError('stage lighting setup failed: ' + e.message, e); }
+    try { home = overview(level); }
+    catch (e) {
+      // keep the stage visible with a simple camera even if automatic framing fails
+      showError('automatic camera framing failed: ' + e.message, e);
+      const b = new THREE.Box3().setFromObject(level), c = b.getCenter(new THREE.Vector3()), r = Math.min(b.getSize(new THREE.Vector3()).length() / 2, 60) || 10;
+      home = { target: c, eye: c.clone().add(new THREE.Vector3(r * 0.5, r * 0.6, r)), span: r };
+    }
+    reset();
+  }
+  $('#llist').onclick = e => { const a = e.target.closest('a[data-n]'); if (a) load(a.dataset.n); };
+
+  // fly look (drag) - orbit mode uses OrbitControls on the same canvas
+  let drag = null;
+  el.addEventListener('pointerdown', e => { el.focus(); if (mode === 'fly') { drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); } });
+  el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    yaw -= (e.clientX - drag.x) * 0.004; pitch -= (e.clientY - drag.y) * 0.004;
+    pitch = Math.max(-1.55, Math.min(1.55, pitch)); drag = { x: e.clientX, y: e.clientY };
+  });
+  el.addEventListener('pointerup', () => drag = null);
+  el.addEventListener('wheel', e => {
+    if (mode !== 'fly') return;
+    e.preventDefault(); speed = Math.max(0.5, Math.min(2000, speed * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); store.set('doa2-flyspeed', speed);
+  }, { passive: false });
+  // keys work without clicking the canvas first (ignored while typing in a field)
+  const typing = e => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName);
+  const kd = e => {
+    if (typing(e)) return;
+    if (e.code === 'KeyR') reset();
+    else if (e.code === 'KeyF') setMode(mode === 'orbit' ? 'fly' : 'orbit');
+    else if (mode === 'orbit' && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(e.code)) setMode('fly');
+    keys.add(e.code);
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  };
+  const ku = e => keys.delete(e.code);
+  const blur = () => keys.clear();
+  window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', blur);
+
+  const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  vp.ticks.add(dt => {
+    if (mode === 'orbit') orbit.update();
+    else {
+      camera.rotation.order = 'YXZ'; camera.rotation.set(pitch, yaw, 0);
+      camera.getWorldDirection(fwd); right.crossVectors(fwd, up).normalize();
+      const v = speed * dt * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 4 : 1);
+      if (keys.has('KeyW') || keys.has('ArrowUp')) camera.position.addScaledVector(fwd, v);
+      if (keys.has('KeyS') || keys.has('ArrowDown')) camera.position.addScaledVector(fwd, -v);
+      if (keys.has('KeyD') || keys.has('ArrowRight')) camera.position.addScaledVector(right, v);
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) camera.position.addScaledVector(right, -v);
+      if (keys.has('KeyE') || keys.has('Space')) camera.position.y += v;
+      if (keys.has('KeyQ') || keys.has('KeyC')) camera.position.y -= v;
+    }
+    const p = camera.position;
+    pos.textContent = `x ${p.x.toFixed(1)}  y ${p.y.toFixed(1)}  z ${p.z.toFixed(1)}` + (mode === 'fly' ? ` | speed ${speed.toFixed(1)}` : '');
+  });
+
+  setMode('orbit');
+  load(cur);
+  cleanup = () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur); orbit.dispose(); vp.dispose(); };
+}
+
+// ------------------------------------------------------------------ 2D / media browsers
+function browse(main, tab) {
+  main.innerHTML = `<aside class="side" id="groups"></aside><section id="content"></section>`;
+  const items = assetsOf[tab]();
+  const topGroup = a => a.group.split('/').slice(0, 2).join('/');
+  let group = null, query = '';
+  function render() {
+    const groups = {};
+    items.forEach(a => { const g = topGroup(a); groups[g] = (groups[g] || 0) + 1; });
+    $('#groups').innerHTML = `<input type="search" id="q" placeholder="Filter by name" value="${esc(query)}" style="width:100%;margin-bottom:6px">` +
+      `<a data-g="" class="${group === null ? 'on' : ''}">All <small>${items.length}</small></a>` +
+      Object.keys(groups).sort().map(g => `<a data-g="${esc(g)}" class="${g === group ? 'on' : ''}" title="${esc(g)}">${esc(g)} <small>${groups[g]}</small></a>`).join('');
+    const qi = $('#q'); qi.oninput = () => { query = qi.value; renderContent(); };
+    renderContent();
+  }
+  $('#groups').onclick = e => { const a = e.target.closest('a'); if (a) { group = a.dataset.g || null; render(); } };
+  function renderContent() {
+    const q = query.toLowerCase();
+    const shown = items.filter(a => (group === null || topGroup(a) === group) && (!q || (a.name + ' ' + a.group).toLowerCase().includes(q)));
+    const c = $('#content');
+    if (!shown.length) { c.innerHTML = '<div class="empty">Nothing here.</div>'; return; }
+    const LIMIT = 600, list = shown.slice(0, LIMIT);
+    const more = shown.length > LIMIT ? `<p class="small">Showing ${LIMIT} of ${shown.length}. Use the filter or groups to narrow down.</p>` : '';
+    if (tab === 'music' || tab === 'sound') {
+      c.innerHTML = more + '<div class="list">' + list.map(a => {
+        const wav = a.files.find(f => f.endsWith('.wav'));
+        return `<div class="row"><b title="${esc(a.group)}">${esc(a.name)}</b><span>${fmtDur(a.meta.seconds)} | ${a.meta.rate} Hz${a.meta.channels > 1 ? ' | stereo' : ''}</span>
+          <audio controls preload="none" src="${esc(a.files[0])}"></audio>${wav ? `<a href="${esc(wav)}" download>wav</a>` : ''}</div>`;
+      }).join('') + '</div>';
+      c.querySelectorAll('audio').forEach(el => el.addEventListener('play', () => c.querySelectorAll('audio').forEach(o => o !== el && o.pause())));
+      return;
+    }
+    c.innerHTML = more + '<div class="grid">' + list.map((a, i) => {
+      const thumb = a.meta.thumb || (tab === 'images' || tab === 'textures' ? a.files[0] : null);
+      const sub = tab === 'textures' ? `${a.meta.count} textures` : tab === 'images' ? `${a.meta.w} x ${a.meta.h}` : tab === 'video' ? 'MP4' : `${a.meta.triangles ?? ''} tris`;
+      return `<div class="card" data-i="${i}"><div class="thumb">${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : `<span class="small">${esc(tab)}</span>`}</div>
+        <div class="meta"><b title="${esc(a.name)}">${esc(a.name)}</b><span>${esc(sub)}</span></div></div>`;
+    }).join('') + '</div>';
+    c.querySelector('.grid').onclick = e => { const card = e.target.closest('.card'); if (card) openModal(list[+card.dataset.i]); };
+  }
+  render();
+}
+
+// ------------------------------------------------------------------ modal (images, textures, video, icons)
+let modalCleanup = null;
+function closeModal() { $('#modal').classList.remove('open'); if (modalCleanup) { modalCleanup(); modalCleanup = null; } $('#mbody').innerHTML = ''; }
+$('#mclose').onclick = closeModal;
+$('#modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+async function openModal(a) {
+  $('#mtitle').textContent = `${a.name} | ${a.group}`;
+  const body = $('#mbody');
+  $('#modal').classList.add('open');
+  if (a.kind === 'image') body.innerHTML = `<img class="full" src="${esc(a.files[0])}"><a class="btn" href="${esc(a.files[0])}" download>Download PNG</a>`;
+  else if (a.kind === 'texset') body.innerHTML = `<div class="texgrid">${a.files.map(f => `<figure><a href="${esc(f)}" target="_blank"><img loading="lazy" src="${esc(f)}"></a><figcaption>${esc(f.split('/').pop())}</figcaption></figure>`).join('')}</div>`;
+  else if (a.kind === 'video') body.innerHTML = `<video controls autoplay src="${esc(a.files[0])}"></video>`;
+  else if (a.kind === 'model' || a.kind === 'icon') {
+    body.innerHTML = '<div class="vpwrap" id="mwrap" style="width:100%;height:65vh;flex:none"></div>';
+    await three();
+    const vp = makeViewport($('#mwrap'));
+    vp.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
+    const g = await loadGltf(a.files[0]);
+    const root = g.scene.clone(); vp.scene.add(root);
+    const box = new THREE.Box3().setFromObject(root), c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() || 1;
+    vp.camera.position.copy(c).add(new THREE.Vector3(r * .5, r * .3, r));
+    const oc = new OrbitControls(vp.camera, vp.renderer.domElement); oc.target.copy(c); oc.update();
+    vp.ticks.add(() => oc.update());
+    modalCleanup = () => vp.dispose();
+  }
+}
+
+boot();
+</script>
+</body>
+</html>
