@@ -10,6 +10,9 @@
 //!                                  (doa2conv's `stages`, docs/formats/stage.md)
 //! assets/gameplay/<fighter>.json  a fighter's fight data: actions, command lists, attack records, hit parts, move
 //!                                  scripts (`gameplay`); gameplay/common.json the shared command lists and scripts
+//! assets/motion/<file>.mot         the fighters' motions and the common ones (`comon.mot`) as the disc has them
+//!                                  (docs/formats/motion.md: the engine evaluates the curves itself);
+//!                                  motion/index.json {fighter: file, "common": "comon.mot"}
 //! ```
 //!
 //! The fingerprint (FNV-1a 64 of every file's path and bytes, by path) names the conversion.
@@ -22,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 pub const KIND: &str = "doa2";
 /// The pack's layout and content version (the engine asks to convert again when it is older).
-pub const FORMAT: i64 = 2;
+pub const FORMAT: i64 = 3;
 /// The folder of the files the game reads (its game root).
 pub const ASSETS: &str = "assets";
 
@@ -102,6 +105,7 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     convert::stages(&ctx)?;
     log("[doa2] fight data");
     let gameplay = crate::gameplay::write(&ctx.src, &exe, boot, &assets)?;
+    motions(&ctx.src, &assets, &gameplay)?;
 
     let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
     let names = |kind: &str| -> Vec<Value> {
@@ -129,6 +133,22 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
         "warnings": warnings,
     });
     std::fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+    Ok(())
+}
+
+/// `assets/motion/`: the motion files of the `fighters` and the common one, and their index.
+fn motions(files: &Path, assets: &Path, fighters: &[String]) -> Result<()> {
+    let dir = assets.join("motion");
+    std::fs::create_dir_all(&dir)?;
+    let mut index = serde_json::Map::new();
+    // (the disc names a fighter's motion file by the first 6 letters of its bin's: leifang.bin, leifan.mot)
+    for (key, stem) in fighters.iter().map(|n| (n.as_str(), n.get(..6).unwrap_or(n))).chain([("common", "comon")]) {
+        let file = format!("{stem}.mot");
+        std::fs::copy(files.join("bin").join(&file), dir.join(&file))
+            .with_context(|| format!("the disc has no bin/{file}"))?;
+        index.insert(key.into(), file.into());
+    }
+    std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
 }
 
@@ -245,6 +265,10 @@ mod tests {
         );
         assert_eq!((s["turns_a4"][0].as_u64(), s["slow_frames"][8].as_u64()), (Some(0x8000), Some(5)));
         assert_eq!(m["gameplay"].as_array().map(Vec::len), Some(14));
+        let index: Value =
+            serde_json::from_slice(&std::fs::read(out.join(format!("{ASSETS}/motion/index.json"))).unwrap()).unwrap();
+        assert_eq!((index["leifang"].as_str(), index["common"].as_str()), (Some("leifan.mot"), Some("comon.mot")));
+        assert_eq!(std::fs::read(out.join(format!("{ASSETS}/motion/kasumi.mot"))).unwrap().len(), 1_107_876);
         assert!(!out.join(".work").exists());
         std::fs::remove_dir_all(&out).unwrap();
     }
