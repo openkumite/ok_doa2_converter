@@ -24,8 +24,8 @@ pub fn run(o: &Opts) -> Result<()> {
     m.crc = o.crc;
     m.c.watch = o.watch;
     if let Some(t) = &o.trace {
-        let (pc, regs) = t.split_once(':').ok_or_else(|| anyhow!("--trace PC:REG,REG"))?;
-        let pc = u32::from_str_radix(pc.trim_start_matches("0x"), 16)?;
+        let (pc, regs) = t.split_once(':').ok_or_else(|| anyhow!("--trace PC+PC:REG,REG"))?;
+        let pc = pc.split('+').map(|p| u32::from_str_radix(p.trim_start_matches("0x"), 16)).collect::<Result<_, _>>()?;
         let regs = regs.split(',').map(|r| r.parse::<usize>().ok().filter(|&r| r < 32)).collect::<Option<Vec<_>>>().ok_or_else(|| anyhow!("--trace: registers 0..31"))?;
         m.c.trace = Some((pc, regs));
     }
@@ -70,7 +70,8 @@ pub fn run(o: &Opts) -> Result<()> {
     let mut reads: Vec<_> = m.c.reads.iter().collect();
     reads.sort();
     for ((pc, off), n) in reads {
-        eprintln!("watch {pc:x} +{off:x} {n}");
+        let kind = if off >> 31 == 1 { "store" } else { "watch" };
+        eprintln!("{kind} {pc:x} +{:x} {n}", off & 0x7fff_ffff);
     }
     if let Some(p) = &o.save_state {
         std::fs::write(p, m.save_state())?;

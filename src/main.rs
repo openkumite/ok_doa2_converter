@@ -88,10 +88,10 @@ enum Cmd {
         /// add "ram_crc" (CRC-32 of RAM) to every record
         #[arg(long)]
         crc: bool,
-        /// count the loads from RAM in LO..HI (hex) by pc and offset, printed at the end ("watch PC +OFF COUNT")
+        /// count the loads and stores in RAM LO..HI (hex) by pc and offset, printed at the end ("watch|store PC +OFF COUNT")
         #[arg(long, value_parser = parse_range)]
         watch: Option<(u32, u32)>,
-        /// print "trace STEP R.." each time pc PC runs: --trace PC:REG,REG (hex pc, register numbers)
+        /// print "trace STEP PC R.." each time a pc runs: --trace PC+PC..:REG,REG (hex pcs, register numbers)
         #[arg(long)]
         trace: Option<String>,
         #[arg(long, default_value = "work/raw/SLPS_250.26")]

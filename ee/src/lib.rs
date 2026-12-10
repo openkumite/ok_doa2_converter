@@ -36,6 +36,7 @@ impl std::hash::Hasher for FxHasher {
 }
 
 pub type FxMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FxHasher>>;
+pub type FxSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<FxHasher>>;
 
 /// zlib-compatible CRC-32 (slicing by 8).
 pub fn crc32(data: &[u8]) -> u32 {
