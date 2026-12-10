@@ -11,6 +11,8 @@ pub struct Opts {
     pub load_state: Option<PathBuf>,
     pub save_state: Option<PathBuf>,
     pub crc: bool,
+    pub watch: Option<(u32, u32)>,
+    pub trace: Option<String>,
     pub elf: PathBuf,
     pub files: PathBuf,
 }
@@ -20,6 +22,13 @@ pub fn run(o: &Opts) -> Result<()> {
     let script = ee::parse_script(&o.script).map_err(|e| anyhow!(e))?;
     let mut m = ee::Machine::new(&elf, Box::new(ee::machine::DirFiles(o.files.clone()))).map_err(|e| anyhow!(e))?;
     m.crc = o.crc;
+    m.c.watch = o.watch;
+    if let Some(t) = &o.trace {
+        let (pc, regs) = t.split_once(':').ok_or_else(|| anyhow!("--trace PC:REG,REG"))?;
+        let pc = u32::from_str_radix(pc.trim_start_matches("0x"), 16)?;
+        let regs = regs.split(',').map(|r| r.parse::<usize>().ok().filter(|&r| r < 32)).collect::<Option<Vec<_>>>().ok_or_else(|| anyhow!("--trace: registers 0..31"))?;
+        m.c.trace = Some((pc, regs));
+    }
     if let Some(p) = &o.load_state {
         m.load_state(&std::fs::read(p)?).map_err(|e| anyhow!(e))?;
     }
@@ -34,6 +43,9 @@ pub fn run(o: &Opts) -> Result<()> {
         m.buttons = ee::script_buttons(&script, m.steps);
         let step = m.steps;
         let r = m.step().map_err(|e| anyhow!("step {}: {}", step, e))?;
+        for t in std::mem::take(&mut m.c.traced) {
+            eprintln!("trace {step} {}", t.iter().map(|v| format!("{v:x}")).collect::<Vec<_>>().join(" "));
+        }
         if let Some(w) = out.as_mut() {
             w.write_all(m.json.as_bytes())?;
             w.write_all(b"\n")?;
@@ -55,6 +67,11 @@ pub fn run(o: &Opts) -> Result<()> {
     }
     let dt = t0.elapsed().as_secs_f64();
     eprintln!("{} frames in {:.2} s: {:.3} ms/frame, {:.0} instructions/frame, {:.0} MIPS", o.frames, dt, dt * 1000.0 / o.frames.max(1) as f64, m.icount as f64 / o.frames.max(1) as f64, m.icount as f64 / dt / 1e6);
+    let mut reads: Vec<_> = m.c.reads.iter().collect();
+    reads.sort();
+    for ((pc, off), n) in reads {
+        eprintln!("watch {pc:x} +{off:x} {n}");
+    }
     if let Some(p) = &o.save_state {
         std::fs::write(p, m.save_state())?;
     }

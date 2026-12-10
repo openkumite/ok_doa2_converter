@@ -336,6 +336,12 @@ pub struct Cpu {
     other: FxMap<u32, Ins>,
     /// pc -> hook index (checked once, when a pc is first decoded for the main path)
     pub hookmap: FxMap<u32, u32>,
+    /// loads from LO..HI counted by (pc, offset) (`doa2conv game --watch`)
+    pub watch: Option<(u32, u32)>,
+    pub reads: FxMap<(u32, u32), u32>,
+    /// each run of pc `trace.0`: registers `trace.1` (`doa2conv game --trace`)
+    pub trace: Option<(u32, Vec<usize>)>,
+    pub traced: Vec<Vec<u32>>,
 }
 
 impl Cpu {
@@ -363,6 +369,10 @@ impl Cpu {
             err: String::new(),
             pages: (0..NPAGES).map(|_| None).collect(),
             other: FxMap::default(),
+            watch: None,
+            reads: FxMap::default(),
+            trace: None,
+            traced: Vec::new(),
             hookmap: FxMap::default(),
         };
         c.vf[0] = [0.0, 0.0, 0.0, 1.0];
@@ -763,6 +773,21 @@ impl Cpu {
 
     #[inline(always)]
     pub fn exec(&mut self, pc: u32, i: Ins) -> Flow {
+        if let Some((at, regs)) = &self.trace {
+            if *at == pc {
+                let v = regs.iter().map(|&k| self.r[k] as u32).collect();
+                self.traced.push(v);
+            }
+        }
+        if let Some((lo, hi)) = self.watch {
+            use Op::*;
+            if matches!(i.op, Lb | Lh | Lw | Lbu | Lhu | Lwu | Ld | Lq | Lwl | Lwr | Ldl | Ldr | Lwc1 | Lqc2) {
+                let a = self.ea(&i) & 0x1fff_ffff;
+                if (lo..hi).contains(&a) {
+                    *self.reads.entry((pc, a - lo)).or_default() += 1;
+                }
+            }
+        }
         let rs = i.a as usize;
         let rt = i.b as usize;
         let rd = i.c as usize;

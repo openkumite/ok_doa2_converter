@@ -88,11 +88,23 @@ enum Cmd {
         /// add "ram_crc" (CRC-32 of RAM) to every record
         #[arg(long)]
         crc: bool,
+        /// count the loads from RAM in LO..HI (hex) by pc and offset, printed at the end ("watch PC +OFF COUNT")
+        #[arg(long, value_parser = parse_range)]
+        watch: Option<(u32, u32)>,
+        /// print "trace STEP R.." each time pc PC runs: --trace PC:REG,REG (hex pc, register numbers)
+        #[arg(long)]
+        trace: Option<String>,
         #[arg(long, default_value = "work/raw/SLPS_250.26")]
         elf: PathBuf,
         #[arg(long, default_value = "work/files")]
         files: PathBuf,
     },
+}
+
+fn parse_range(s: &str) -> std::result::Result<(u32, u32), String> {
+    let hex = |x: &str| u32::from_str_radix(x.trim_start_matches("0x"), 16).map_err(|e| e.to_string());
+    let (lo, hi) = s.split_once(':').ok_or("LO:HI")?;
+    Ok((hex(lo)?, hex(hi)?))
 }
 
 fn main() -> Result<()> {
@@ -155,9 +167,9 @@ fn main() -> Result<()> {
             serve::serve(&dir, port)?
         }
         Cmd::Scan { dir } => scan(&dir)?,
-        Cmd::Game { frames, script, dump, from_boot, load_state, save_state, crc, elf, files } => {
+        Cmd::Game { frames, script, dump, from_boot, load_state, save_state, crc, watch, trace, elf, files } => {
             let ls = if from_boot { None } else { load_state };
-            game::run(&game::Opts { frames, script, dump, load_state: ls, save_state, crc, elf, files })?
+            game::run(&game::Opts { frames, script, dump, load_state: ls, save_state, crc, watch, trace, elf, files })?
         }
     }
     Ok(())
