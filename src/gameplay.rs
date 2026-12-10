@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script"}: the executable's command lists (0x5AF398 in
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -25,6 +25,8 @@
 //! - [8] `actions_b`: 16-byte records of the actions below 0x1E and from 0x25D (index action - 0x23F) that 0x2C0490
 //!   reads (byte 3 the state, 4, 0xC); the actions 0x1E..0x25C have theirs in the executable (common.json
 //!   "fight"."actions").
+//! - [14] `capsules`, [16] `spheres`: per index a capsule `[x, y, z, x2, y2, z2, r]` / a sphere `[x, y, z, r]` (f32;
+//!   pointers to them, [16]'s to a 0; 0x292440 puts hit shape 15 by the player's +0x48C290 pair).
 //! - [19] `hit_parts`: per attack part a list of `[slot, b1, joint]` (0x291DC0; the 15 hit spheres).
 //! - [25] `down_time`, [26] `down_time_thrown`, [29] `down_time_foe`: `[action, frames]` pairs to 0xFFFF that 0x202BF8
 //!   reads when a player goes down: own [25] by the action before ([64DD40]); the foe's [26] by the foe's throw
@@ -91,6 +93,30 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
         0x52F598, 0x5AB710, 0x52D780, 0x64B434,
     ],
 )];
+
+/// The skeleton task 0x2995E8's tables, per release: (executable, per character a pointer to its 23 bone offsets
+/// (0x52ED40: f32 x, y, z, 16 bytes apart; 0x299E48, 0x295A90)).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+const SKELETON_TABLES: [(&str, u32); 1] = [("SLUS_200.71", 0x52ED40)];
+
+/// The skeleton task's tables as JSON (`SKELETON_TABLES`).
+fn skeleton_tables(e: &Exe, offsets: u32) -> Option<Value> {
+    let f = |a: u32| Some(json!(f32::from_bits(e.u32(a)?)));
+    let offsets = (0..CHARACTERS)
+        .map(|c| {
+            let p = e.u32(offsets + 4 * c)?;
+            // (character 25 has none: null)
+            if p == 0 {
+                return Some(Value::Null);
+            }
+            (0..23)
+                .map(|i| Some(json!([f(p + 16 * i)?, f(p + 16 * i + 4)?, f(p + 16 * i + 8)?])))
+                .collect::<Option<Vec<_>>>()
+                .map(Value::from)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(json!({"offsets": offsets}))
+}
 
 /// The script interpreter's tables as JSON (`SCRIPT_TABLES`).
 fn script_tables(e: &Exe, t: [u32; 15]) -> Option<Value> {
@@ -436,8 +462,21 @@ fn fighter(d: &[u8]) -> Option<Value> {
         }
         Some(v)
     };
+    let floats = |s: usize, n: u32, stop: bool| {
+        let mut v = Vec::new();
+        for q in recs(*h.get(s)?, 4) {
+            let p = d.u32(q)?;
+            if stop && p == 0 {
+                break;
+            }
+            v.push((0..n).map(|i| Some(json!(f32::from_bits(d.u32(p + 4 * i)?)))).collect::<Option<Vec<_>>>()?);
+        }
+        Some(v)
+    };
     Some(json!({
         "actions": actions,
+        "capsules": floats(14, 7, false)?,
+        "spheres": floats(16, 4, true)?,
         "commands": commands(d, recs(h[1], 4).map(|q| d.u32(q)).collect::<Option<Vec<_>>>()?.into_iter())?,
         "attacks": attacks,
         "hit_parts": hit_parts,
@@ -513,10 +552,15 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the script interpreter's tables do not parse")?,
         None => Value::Null,
     };
+    let skeleton = match SKELETON_TABLES.iter().find(|c| c.0 == boot) {
+        Some(&(_, t)) => skeleton_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the skeleton task's tables do not parse")?,
+        None => Value::Null,
+    };
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton}),
         )?,
     )?;
     Ok(names)

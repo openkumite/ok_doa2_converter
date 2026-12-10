@@ -156,13 +156,13 @@ fn motions(files: &Path, assets: &Path, fighters: &[String]) -> Result<()> {
 }
 
 /// The ground setup 0x3053B8 of SLUS_200.71 (stage slot [64E34E], stage per slot [64E2E0], variant [64E313], the slot's
-/// `sNN_dat.bin` at [0x5C9B20 + 4 slot]) and what it sets: 0x650784.. cell, base, min x, min z, max x, max z, .., row
-/// length [6507A0], grid [6507A8].
+/// `sNN_dat.bin` at [0x5C9B20 + 4 slot]) and what it sets: 0x650784.. cell, base, min x, min z, max x, max z, the rows
+/// 0x3059A8 takes neighbours within [65079C], row length [6507A0], grid [6507A8].
 const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 
 /// `assets/stage_data/`: each stage's `sNN_dat.bin` as on the disc (+0x10.. its ground grid: u16 rows, the low 12 bits
 /// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
-/// "max", "row", "grid"} or {"flat"}]}}, the values 0x3053B8 sets, run in ee.
+/// "max", "rows", "row", "grid"} or {"flat"}]}}, the values 0x3053B8 sets, run in ee.
 fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     if boot != GROUND.0 {
         return Ok(());
@@ -200,12 +200,15 @@ fn ground(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<Value> {
         if pc == BACK {
             let f = |a: u32| f64::from(c.m.rf32(GROUND.2 + a));
             let grid = c.m.rd32(GROUND.2 + 0x24);
-            // (no grid: 0x305668 gives 1, or [64B8F0] on stage 14)
+            // (no grid: 0x305668 gives 1, or [64B8F0] on stage 14; stage 2 has a grid but 0x305668 / 0x3059A8 take
+            // it as flat at base + 1)
             return Ok(if grid == 0 {
                 json!({"flat": if id == 14 { f64::from(c.m.rf32(0x64B8F0)) } else { 1.0 }})
+            } else if id == 2 {
+                json!({"flat": c.m.rf32(GROUND.2 + 4) + 1.0})
             } else {
                 json!({"cell": f(0), "base": f(4), "min": [f(8), f(0xC)], "max": [f(0x10), f(0x14)],
-                    "row": c.m.rd32(GROUND.2 + 0x1C), "grid": grid.wrapping_sub(FILE)})
+                    "rows": c.m.rd32(GROUND.2 + 0x18), "row": c.m.rd32(GROUND.2 + 0x1C), "grid": grid.wrapping_sub(FILE)})
             });
         }
         let ins = c.fetch(pc);
@@ -336,6 +339,13 @@ mod tests {
             (s["start_hit_parts"][0][0].as_i64(), s["start_waits"][2][0].as_i64(), s["action_2c6088"][5].as_u64()),
             (Some(28), Some(7), Some(393))
         );
+        // the skeleton task's (RE.md "Session 10"): the bone offsets per character, Kasumi's capsules [14] / spheres [16]
+        assert_eq!(g("common")["skeleton"]["offsets"].as_array().map(Vec::len), Some(26));
+        assert_eq!(
+            (k["capsules"].as_array().map(Vec::len), k["spheres"].as_array().map(Vec::len)),
+            (Some(34), Some(12))
+        );
+        assert_eq!((k["capsules"][15][1].as_f64(), k["spheres"][0][3].as_f64()), (Some(1.1999999284744263), Some(1.0)));
         let g: Value =
             serde_json::from_slice(&std::fs::read(out.join("assets/stage_data/index.json")).unwrap()).unwrap();
         assert_eq!(
