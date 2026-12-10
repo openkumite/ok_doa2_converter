@@ -234,6 +234,8 @@ pub struct Machine {
     pub steps: u32,
     pub buttons: u16,
     pub pad2: u16,
+    /// a second pad is plugged in (port 1 reads `pad2`); off by default, as the runs recorded so far had one
+    pub two_pads: bool,
     pub loaded: Vec<Loaded>,
     pub loads: Vec<String>,
     pub events: Vec<Event>,
@@ -293,6 +295,7 @@ impl Machine {
             steps: 0,
             buttons: 0,
             pad2: 0,
+            two_pads: false,
             loaded: Vec::new(),
             loads: Vec::new(),
             events: Vec::new(),
@@ -512,11 +515,11 @@ impl Machine {
                 });
                 self.c.pc = self.c.r[31] as u32;
             }
-            Hook::PadSlotMax => self.ret(if self.c.r[4] == 0 { 1 } else { 0 }),
+            Hook::PadSlotMax => self.ret(if self.c.r[4] == 0 || (self.two_pads && self.c.r[4] == 1) { 1 } else { 0 }),
             Hook::PadInfoMode => self.ret(if self.c.r[6] == 1 { 7 } else { 0 }),
             Hook::PadRead => {
                 let buf = self.c.r[6] as u32;
-                let b = !self.buttons;
+                let b = !if self.c.r[4] == 1 { self.pad2 } else { self.buttons };
                 let bytes = [0u8, 0x73, (b >> 8) as u8, b as u8, 0x80, 0x80, 0x80, 0x80];
                 for i in 0..32u32 {
                     let x = if (i as usize) < 8 { bytes[i as usize] } else { 0 };

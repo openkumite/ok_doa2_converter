@@ -73,6 +73,9 @@ enum Cmd {
         /// pad script "start@400:3,down@700,circle@760" (button@frame[:hold frames, default 2])
         #[arg(long, default_value = "")]
         script: String,
+        /// plug in a second pad and play this script on it (same syntax as --script)
+        #[arg(long)]
+        script2: Option<String>,
         /// write the frame records (JSON lines) here
         #[arg(long)]
         dump: Option<PathBuf>,
@@ -94,6 +97,9 @@ enum Cmd {
         /// print "trace STEP PC R.." each time a pc runs: --trace PC+PC..:REG,REG (hex pcs, register numbers)
         #[arg(long)]
         trace: Option<String>,
+        /// print "peek STEP HEX.." after each frame: RAM bytes at ADDR (hex), LEN of them (default 4); repeatable
+        #[arg(long)]
+        peek: Vec<String>,
         #[arg(long, default_value = "work/raw/SLPS_250.26")]
         elf: PathBuf,
         #[arg(long, default_value = "work/files")]
@@ -167,9 +173,9 @@ fn main() -> Result<()> {
             serve::serve(&dir, port)?
         }
         Cmd::Scan { dir } => scan(&dir)?,
-        Cmd::Game { frames, script, dump, from_boot, load_state, save_state, crc, watch, trace, elf, files } => {
+        Cmd::Game { frames, script, script2, dump, from_boot, load_state, save_state, crc, watch, trace, peek, elf, files } => {
             let ls = if from_boot { None } else { load_state };
-            game::run(&game::Opts { frames, script, dump, load_state: ls, save_state, crc, watch, trace, elf, files })?
+            game::run(&game::Opts { frames, script, script2, dump, load_state: ls, save_state, crc, watch, trace, peek, elf, files })?
         }
     }
     Ok(())

@@ -7,12 +7,14 @@ use std::path::PathBuf;
 pub struct Opts {
     pub frames: u32,
     pub script: String,
+    pub script2: Option<String>,
     pub dump: Option<PathBuf>,
     pub load_state: Option<PathBuf>,
     pub save_state: Option<PathBuf>,
     pub crc: bool,
     pub watch: Option<(u32, u32)>,
     pub trace: Option<String>,
+    pub peek: Vec<String>,
     pub elf: PathBuf,
     pub files: PathBuf,
 }
@@ -20,8 +22,10 @@ pub struct Opts {
 pub fn run(o: &Opts) -> Result<()> {
     let elf = std::fs::read(&o.elf)?;
     let script = ee::parse_script(&o.script).map_err(|e| anyhow!(e))?;
+    let script2 = o.script2.as_deref().map(ee::parse_script).transpose().map_err(|e| anyhow!(e))?;
     let mut m = ee::Machine::new(&elf, Box::new(ee::machine::DirFiles(o.files.clone()))).map_err(|e| anyhow!(e))?;
     m.crc = o.crc;
+    m.two_pads = script2.is_some();
     m.c.watch = o.watch;
     if let Some(t) = &o.trace {
         let (pc, regs) = t.split_once(':').ok_or_else(|| anyhow!("--trace PC+PC:REG,REG"))?;
@@ -41,8 +45,19 @@ pub fn run(o: &Opts) -> Result<()> {
     let (mut scene, mut menu) = (255u8, 255u8);
     for _ in 0..o.frames {
         m.buttons = ee::script_buttons(&script, m.steps);
+        m.pad2 = script2.as_ref().map_or(0, |s| ee::script_buttons(s, m.steps));
         let step = m.steps;
         let r = m.step().map_err(|e| anyhow!("step {}: {}", step, e))?;
+        if !o.peek.is_empty() {
+            let mut line = format!("peek {step}");
+            for spec in &o.peek {
+                let (a, n) = spec.split_once(':').unwrap_or((spec, "4"));
+                let (a, n) = (u32::from_str_radix(a.trim_start_matches("0x"), 16)?, n.parse::<u32>()?);
+                line.push(' ');
+                line.extend((0..n).map(|i| format!("{:02x}", m.u8(a.wrapping_add(i)))));
+            }
+            eprintln!("{line}");
+        }
         for t in std::mem::take(&mut m.c.traced) {
             eprintln!("trace {step} {}", t.iter().map(|v| format!("{v:x}")).collect::<Vec<_>>().join(" "));
         }
