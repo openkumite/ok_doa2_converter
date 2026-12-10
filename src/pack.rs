@@ -13,6 +13,8 @@
 //! assets/motion/<file>.mot         the fighters' motions and the common ones (`comon.mot`) as the disc has them
 //!                                  (docs/formats/motion.md: the engine evaluates the curves itself);
 //!                                  motion/index.json {fighter: file, "common": "comon.mot"}
+//! assets/stage_data/sNN_dat.bin    the stages' data files as the disc has them (the ground grid, ..) and index.json
+//!                                  {"stageNN": {"file", "ground"}} (`grounds`)
 //! ```
 //!
 //! The fingerprint (FNV-1a 64 of every file's path and bytes, by path) names the conversion.
@@ -106,6 +108,7 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     log("[doa2] fight data");
     let gameplay = crate::gameplay::write(&ctx.src, &exe, boot, &assets)?;
     motions(&ctx.src, &assets, &gameplay)?;
+    grounds(&ctx.src, &exe, boot, &assets)?;
 
     let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
     let names = |kind: &str| -> Vec<Value> {
@@ -150,6 +153,76 @@ fn motions(files: &Path, assets: &Path, fighters: &[String]) -> Result<()> {
     }
     std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
+}
+
+/// The ground setup 0x3053B8 of SLUS_200.71 (stage slot [64E34E], stage per slot [64E2E0], variant [64E313], the slot's
+/// `sNN_dat.bin` at [0x5C9B20 + 4 slot]) and what it sets: 0x650784.. cell, base, min x, min z, max x, max z, .., row
+/// length [6507A0], grid [6507A8].
+const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
+
+/// `assets/stage_data/`: each stage's `sNN_dat.bin` as on the disc (+0x10.. its ground grid: u16 rows, the low 12 bits
+/// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
+/// "max", "row", "grid"} or {"flat"}]}}, the values 0x3053B8 sets, run in ee.
+fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
+    if boot != GROUND.0 {
+        return Ok(());
+    }
+    let dir = assets.join("stage_data");
+    std::fs::create_dir_all(&dir)?;
+    let mut index = serde_json::Map::new();
+    for id in 0..45u32 {
+        let file = format!("s{id:02}_dat.bin");
+        let Ok(data) = std::fs::read(files.join(format!("dat/stage/stage{id:02}/{file}"))) else { continue };
+        let ground = (0..4u64).map(|variant| ground(exe, id, variant, &data)).collect::<Result<Vec<_>>>()?;
+        std::fs::write(dir.join(&file), &data)?;
+        index.insert(format!("stage{id:02}"), json!({"file": file, "ground": ground}));
+    }
+    std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
+    Ok(())
+}
+
+/// 0x3053B8 run in ee for stage `id`, `variant`, with its dat file at 0x1000000.
+fn ground(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<Value> {
+    const FILE: u32 = 0x100_0000;
+    const BACK: u32 = 0x10;
+    let mut c = ee::cpu::Cpu::new(ee::mem::Mem::new(exe));
+    for (a, n, v) in
+        [(0x64E34E, 1, 0), (0x64E2E0, 1, u64::from(id)), (0x64E313, 1, variant), (0x5C9B20, 4, u64::from(FILE))]
+    {
+        c.m.wr(a, n, v);
+    }
+    for (i, b) in data.iter().enumerate() {
+        c.m.wr(FILE + i as u32, 1, u64::from(*b));
+    }
+    (c.r[28], c.r[29], c.r[31], c.pc) = (0x652970, 0x1F0_0000, u64::from(BACK), GROUND.1);
+    for _ in 0..10_000_000 {
+        let pc = c.pc;
+        if pc == BACK {
+            let f = |a: u32| f64::from(c.m.rf32(GROUND.2 + a));
+            let grid = c.m.rd32(GROUND.2 + 0x24);
+            // (no grid: 0x305668 gives 1, or [64B8F0] on stage 14)
+            return Ok(if grid == 0 {
+                json!({"flat": if id == 14 { f64::from(c.m.rf32(0x64B8F0)) } else { 1.0 }})
+            } else {
+                json!({"cell": f(0), "base": f(4), "min": [f(8), f(0xC)], "max": [f(0x10), f(0x14)],
+                    "row": c.m.rd32(GROUND.2 + 0x1C), "grid": grid.wrapping_sub(FILE)})
+            });
+        }
+        let ins = c.fetch(pc);
+        match c.exec(pc, ins) {
+            ee::cpu::Flow::Next => c.pc = pc.wrapping_add(4),
+            ee::cpu::Flow::Br(t) => {
+                let d = c.fetch_delay(pc.wrapping_add(4));
+                if !matches!(c.exec(pc.wrapping_add(4), d), ee::cpu::Flow::Next) {
+                    bail!("stage {id}'s ground setup: a branch in a delay slot at {:x}", pc + 4);
+                }
+                c.pc = t;
+            }
+            ee::cpu::Flow::Skip(t) => c.pc = t,
+            ee::cpu::Flow::Err => bail!("stage {id}'s ground setup: {}", c.err),
+        }
+    }
+    bail!("stage {id}'s ground setup did not return (at {:x})", c.pc)
 }
 
 /// FNV-1a 64 of every file under `dir`: its path (relative, `/`) then its bytes, in path order.
@@ -263,6 +336,13 @@ mod tests {
             (s["start_hit_parts"][0][0].as_i64(), s["start_waits"][2][0].as_i64(), s["action_2c6088"][5].as_u64()),
             (Some(28), Some(7), Some(393))
         );
+        let g: Value =
+            serde_json::from_slice(&std::fs::read(out.join("assets/stage_data/index.json")).unwrap()).unwrap();
+        assert_eq!(
+            (g["stage09"]["ground"][0]["row"].as_u64(), g["stage09"]["ground"][0]["grid"].as_u64()),
+            (Some(122), Some(0x10))
+        );
+        assert_eq!(g["stage09"]["ground"][0]["min"][0].as_f64(), Some(-15.0));
         assert_eq!((s["turns_a4"][0].as_u64(), s["slow_frames"][8].as_u64()), (Some(0x8000), Some(5)));
         assert_eq!(
             (s["stances"][2]["limbs"][0][3].as_i64(), s["stances"][5]["rot"][1].as_i64()),
