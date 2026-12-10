@@ -3,6 +3,7 @@
 //! (rustfmt skips them; their indexing of the disc's data panics on a bad disc, which `pack::convert` turns into an
 //! error).
 
+pub mod gameplay;
 pub mod pack;
 #[rustfmt::skip]
 #[allow(dead_code, clippy::all, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]

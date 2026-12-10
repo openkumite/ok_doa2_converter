@@ -2,12 +2,14 @@
 //! from the player's disc image (anything `ok_converter_common::disc` opens, also inside a .zip / .7z):
 //!
 //! ```text
-//! manifest.json                    {"pack": "doa2", "format", "source", "fingerprint", "fighters", "stages", "warnings"}
+//! manifest.json                    {"pack": "doa2", "format", "source", "fingerprint", "fighters", "stages", "gameplay", "warnings"}
 //! assets/models/char/<id>.glb      a costume (`zac00`, `tin01`, ...): skinned, the 23 bones of the executable's
 //!                                  skeleton; the first costume of each fighter holds its moves as animations
 //!                                  (doa2conv's `models`, docs/formats/character.md, motion.md)
 //! assets/models/stage/<name>.glb   a stage (`stage00`..): the chunks the stage's own code draws in its normal state
 //!                                  (doa2conv's `stages`, docs/formats/stage.md)
+//! assets/gameplay/<fighter>.json  a fighter's fight data: actions, command lists, attack records, hit parts, move
+//!                                  scripts (`gameplay`); gameplay/common.json the shared command lists and scripts
 //! ```
 //!
 //! The fingerprint (FNV-1a 64 of every file's path and bytes, by path) names the conversion.
@@ -20,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 pub const KIND: &str = "doa2";
 /// The pack's layout and content version (the engine asks to convert again when it is older).
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 /// The folder of the files the game reads (its game root).
 pub const ASSETS: &str = "assets";
 
@@ -98,6 +100,8 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     convert::models(&ctx)?;
     log("[doa2] stages");
     convert::stages(&ctx)?;
+    log("[doa2] fight data");
+    let gameplay = crate::gameplay::write(&ctx.src, &exe, boot, &assets)?;
 
     let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
     let names = |kind: &str| -> Vec<Value> {
@@ -121,6 +125,7 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
         "fingerprint": format!("{:016x}", fingerprint(&assets)?),
         "fighters": fighters,
         "stages": stages,
+        "gameplay": gameplay,
         "warnings": warnings,
     });
     std::fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
@@ -187,6 +192,30 @@ mod tests {
                 assert!(out.join(format!("{ASSETS}/models/{dir}/{}.glb", id.as_str().unwrap())).is_file(), "{id}");
             }
         }
+        // Kasumi (RE.md "Phase 3", measured in ee): P = action 0x84 -> move 0x33, attack 0 (10 damage, high P);
+        // K = attack 3 (27, high K); 2K = action 0x89 -> attack 5 (low K); the common set 20 has `press=(P) ACT 084`
+        let g = |n: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(out.join(format!("{ASSETS}/gameplay/{n}.json"))).unwrap()).unwrap()
+        };
+        let k = g("kasumi");
+        assert_eq!(
+            (k["actions"][0x84][0].as_u64(), k["actions"][0x84][3].as_u64(), k["actions"][0x89][3].as_u64()),
+            (Some(0x33), Some(0), Some(5))
+        );
+        for (a, damage, hold, level) in [(0, 10, 0, 1), (3, 27, 1, 9), (5, 10, 5, 0xB)] {
+            let r = &k["attacks"][a];
+            assert_eq!(
+                (r["damage"].as_u64(), r["hold"].as_i64(), r["level"].as_u64()),
+                (Some(damage), Some(hold), Some(level)),
+                "attack {a}"
+            );
+        }
+        let slots: Vec<_> = k["hit_parts"][3].as_array().unwrap().iter().map(|t| t[0].as_u64().unwrap()).collect();
+        assert_eq!(slots, [5, 4, 8], "P's hit parts: the arm");
+        assert!(
+            g("common")["commands"][20].as_array().unwrap().contains(&serde_json::json!([[2, 2], [0x1F, 0, 0x84]]))
+        );
+        assert_eq!(m["gameplay"].as_array().map(Vec::len), Some(14));
         assert!(!out.join(".work").exists());
         std::fs::remove_dir_all(&out).unwrap();
     }

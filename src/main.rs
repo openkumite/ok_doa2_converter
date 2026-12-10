@@ -173,9 +173,36 @@ fn main() -> Result<()> {
             serve::serve(&dir, port)?
         }
         Cmd::Scan { dir } => scan(&dir)?,
-        Cmd::Game { frames, script, script2, dump, from_boot, load_state, save_state, crc, watch, trace, peek, elf, files } => {
+        Cmd::Game {
+            frames,
+            script,
+            script2,
+            dump,
+            from_boot,
+            load_state,
+            save_state,
+            crc,
+            watch,
+            trace,
+            peek,
+            elf,
+            files,
+        } => {
             let ls = if from_boot { None } else { load_state };
-            game::run(&game::Opts { frames, script, script2, dump, load_state: ls, save_state, crc, watch, trace, peek, elf, files })?
+            game::run(&game::Opts {
+                frames,
+                script,
+                script2,
+                dump,
+                load_state: ls,
+                save_state,
+                crc,
+                watch,
+                trace,
+                peek,
+                elf,
+                files,
+            })?
         }
     }
     Ok(())

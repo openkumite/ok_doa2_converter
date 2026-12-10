@@ -31,6 +31,7 @@ the tests and cargo deny, as CI does.
 | Path | What |
 |---|---|
 | `src/pack.rs` | OpenKumite's pack |
+| `src/gameplay.rs` | the pack's fight data (`gameplay/*.json`) from the fighters' `bin/*.bin` and the executable |
 | `src/*.rs` (others), `ee/`, `gallery/`, `tools/` | doa2conv as the user wrote it (rustfmt skips it) |
 | `docs/doa2conv.md` | doa2conv's pipeline, gallery and output |
 | `docs/formats/` | the disc's formats, with Python reference decoders and the Python EE emulator |
