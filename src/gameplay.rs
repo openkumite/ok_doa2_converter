@@ -1,7 +1,7 @@
 //! The fight data of `bin/<fighter>.bin` and the executable as JSON (`assets/gameplay/`, doa2core RE.md "Phase 3"):
 //!
 //! ```text
-//! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts"}
+//! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "down_time*"}
 //! gameplay/common.json     {"commands", "scripts", "input"}: the executable's command lists (0x5AF398 in SLUS_200.71), the
 //!                          set chooser's tables (`INPUT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -17,6 +17,9 @@
 //!   K, 4 low P, 5 low K; negative = no hold), `level` (low 2 bits: 1 high, 2 mid, 3 low), `b1b`, `r1c` u16, `r1e`
 //!   5 bytes, `damage`.
 //! - [19] `hit_parts`: per attack part a list of `[slot, b1, joint]` (0x291DC0; the 15 hit spheres).
+//! - [25] `down_time`, [26] `down_time_thrown`, [29] `down_time_foe`: `[action, frames]` pairs to 0xFFFF that 0x202BF8
+//!   reads when a player goes down: own [25] by the action before ([64DD40]); the foe's [26] by the foe's throw
+//!   ([64DCD0]), [29] added by the action before ([29] goes on past its 0xFFFF with other data).
 //! - [21] `scripts`: per move id (& 0x3FF, 1024) the script's s16 words, from its start to the next script's (the
 //!   interpreter 0x28FD38 runs them), null when the move has none.
 
@@ -32,10 +35,10 @@ const COMMON_SETS: u32 = 34;
 /// The executable's tables the set chooser 0x20CEF0 reads, per release (SLUS_200.71 addresses; doa2core RE.md "set
 /// chooser"): (executable, the "keep" action list 0x3B7FB0, its per-character pointers 0x3B80D8, the set remap pairs
 /// 0x3B8178, the free-step direction codes 0x3B8268, numpad directions 0x3B8248, actions 0x3B81E8 / turned 0x3B8200,
-/// the foe-move lists per character 0x3B52D8 (0x203408)).
+/// the foe-move lists per character 0x3B52D8 (0x203408), the wake-up actions 0x3B5280 (0x2032E8)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const INPUT_TABLES: [(&str, [u32; 8]); 1] =
-    [("SLUS_200.71", [0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8])];
+const INPUT_TABLES: [(&str, [u32; 9]); 1] =
+    [("SLUS_200.71", [0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8, 0x3B5280])];
 const CHARACTERS: u32 = 26;
 
 /// A 0xFFFF-terminated u16 list at `a` (at most 256).
@@ -52,7 +55,7 @@ fn u16_list(e: &Exe, a: u32) -> Option<Vec<u16>> {
 }
 
 /// The set chooser's tables as JSON (`INPUT_TABLES`).
-fn input_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
+fn input_tables(e: &Exe, t: [u32; 9]) -> Option<Value> {
     let u16s = |a: u32, n: u32| {
         (0..n)
             .map(|i| Some(u16::from_le_bytes([e.byte(a + 2 * i)?, e.byte(a + 2 * i + 1)?])))
@@ -85,6 +88,7 @@ fn input_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
             "actions_turned": u16s(t[6], 10)?,
         },
         "foe_moves_by_character": by_chr(t[7])?,
+        "wake_ups": u16s(t[8], 40)?,
     }))
 }
 
@@ -234,12 +238,27 @@ fn fighter(d: &[u8]) -> Option<Value> {
             Some(json!(parts))
         })
         .collect::<Option<_>>()?;
+    let pairs = |s: usize| {
+        let mut v = Vec::new();
+        let mut p = *h.get(s)?;
+        while u16::from_le_bytes([d.byte(p)?, d.byte(p + 1)?]) != 0xFFFF {
+            v.push([
+                u16::from_le_bytes([d.byte(p)?, d.byte(p + 1)?]),
+                u16::from_le_bytes([d.byte(p + 2)?, d.byte(p + 3)?]),
+            ]);
+            p += 4;
+        }
+        Some(v)
+    };
     Some(json!({
         "actions": actions,
         "commands": commands(d, recs(h[1], 4).map(|q| d.u32(q)).collect::<Option<Vec<_>>>()?.into_iter())?,
         "attacks": attacks,
         "hit_parts": hit_parts,
         "scripts": scripts(d, h[21], 1024, end(h[21]))?,
+        "down_time": pairs(25)?,
+        "down_time_thrown": pairs(26)?,
+        "down_time_foe": pairs(29)?,
     }))
 }
 
