@@ -264,6 +264,10 @@ mod tests {
             (Some(28), Some(7), Some(393))
         );
         assert_eq!((s["turns_a4"][0].as_u64(), s["slow_frames"][8].as_u64()), (Some(0x8000), Some(5)));
+        assert_eq!(
+            (s["stances"][2]["limbs"][0][3].as_i64(), s["stances"][5]["rot"][1].as_i64()),
+            (Some(6529), Some(10922))
+        );
         assert_eq!(m["gameplay"].as_array().map(Vec::len), Some(14));
         let index: Value =
             serde_json::from_slice(&std::fs::read(out.join(format!("{ASSETS}/motion/index.json"))).unwrap()).unwrap();

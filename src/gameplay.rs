@@ -84,16 +84,16 @@ const FIGHT_TABLES: [FightTables; 1] = [(
 /// (action before, action) below 0x12 (0x52F598: 18 rows of 20 s8) and per character the action 0x2C6088 reads
 /// (0x5AB710: 8-byte records, u16 + 2).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const SCRIPT_TABLES: [(&str, [u32; 13]); 1] = [(
+const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
     "SLUS_200.71",
     [
         0x52D5D0, 0x52D750, 0x52EDD0, 0x52EEE0, 0x52F1E0, 0x52F310, 0x52F1A0, 0x52F568, 0x52CD68, 0x52F150, 0x52F578,
-        0x52F598, 0x5AB710,
+        0x52F598, 0x5AB710, 0x52D780, 0x64B434,
     ],
 )];
 
 /// The script interpreter's tables as JSON (`SCRIPT_TABLES`).
-fn script_tables(e: &Exe, t: [u32; 13]) -> Option<Value> {
+fn script_tables(e: &Exe, t: [u32; 15]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     // [slot, b0, b1] triples to slot 0xFF (0x291E80)
     let parts = |a: u32, n: u32| {
@@ -138,6 +138,24 @@ fn script_tables(e: &Exe, t: [u32; 13]) -> Option<Value> {
             .map(|r| (0..18).map(|c| Some(e.byte(t[11] + 20 * r + c)? as i8)).collect::<Option<Vec<_>>>())
             .collect::<Option<Vec<_>>>()?,
         "action_2c6088": (0..CHARACTERS).map(|c| u16at(t[12] + 8 * c + 2)).collect::<Option<Vec<_>>>()?,
+        // 0x2937A8's fixed stances, 0x90 bytes each: per limb f32 x3, angle x3, hinge x2 (0x20 bytes); the pelvis
+        // rotation A (+0x80, angle x3); and Tengu's leg lift
+        "stances": (0..6)
+            .map(|i| {
+                let r = t[13] + 0x90 * i;
+                let limbs = (0..4)
+                    .map(|k| {
+                        let l = r + 0x20 * k;
+                        let f = (0..3).map(|j| Some(json!(f32::from_bits(e.u32(l + 4 * j)?)))).collect::<Option<Vec<_>>>()?;
+                        let n = (3..8).map(|j| Some(json!(e.u32(l + 4 * j)? as i32))).collect::<Option<Vec<_>>>()?;
+                        Some([f, n].concat())
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let rot = (0..3).map(|j| Some(e.u32(r + 0x80 + 4 * j)? as i32)).collect::<Option<Vec<_>>>()?;
+                Some(json!({"limbs": limbs, "rot": rot}))
+            })
+            .collect::<Option<Vec<_>>>()?,
+        "tengu_leg_up": f32::from_bits(e.u32(t[14])?),
     }))
 }
 
