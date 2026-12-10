@@ -27,6 +27,9 @@
 //!   "fight"."actions").
 //! - [14] `capsules`, [16] `spheres`: per index a capsule `[x, y, z, x2, y2, z2, r]` / a sphere `[x, y, z, r]` (f32;
 //!   pointers to them, [16]'s to a 0; 0x292440 puts hit shape 15 by the player's +0x48C290 pair).
+//! - [23] `look`: the head's look programs (0x296A00: script op 0x5A): u32 0 points at the points (`points`: f32 x, y, z
+//!   to the section), u32 n at program n's bytes (`programs`: offsets into `code`, the bytes from the first program to
+//!   the points; null for 0; 0x296BB8 runs them); null when the section's offset is 0 (Zack).
 //! - [19] `hit_parts`: per attack part a list of `[slot, b1, joint]` (0x291DC0; the 15 hit spheres).
 //! - [25] `down_time`, [26] `down_time_thrown`, [29] `down_time_foe`: `[action, frames]` pairs to 0xFFFF that 0x202BF8
 //!   reads when a player goes down: own [25] by the action before ([64DD40]); the foe's [26] by the foe's throw
@@ -493,7 +496,22 @@ fn fighter(d: &[u8]) -> Option<Value> {
         }
         Some(v)
     };
+    // (offset 0: none, as Zack's)
+    let look = if h[23] == 0 {
+        Value::Null
+    } else {
+        let w: Vec<u32> = recs(*h.get(23)?, 4).map(|q| d.u32(q)).collect::<Option<_>>()?;
+        let (&pts, progs) = w.split_first()?;
+        let start = progs.iter().copied().filter(|&p| p != 0).min().unwrap_or(pts);
+        json!({
+            "code": d.get(start as usize..pts as usize)?,
+            "programs": progs.iter().map(|&p| (p != 0).then(|| p - start)).collect::<Vec<_>>(),
+            "points": (pts..*h.get(23)?).step_by(12).filter(|p| p + 12 <= h[23])
+                .map(|p| (0..3).map(|i| Some(f32::from_bits(d.u32(p + 4 * i)?))).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
+        })
+    };
     Some(json!({
+        "look": look,
         "actions": actions,
         "capsules": floats(14, 7, false)?,
         "spheres": floats(16, 4, true)?,
