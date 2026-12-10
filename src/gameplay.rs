@@ -18,7 +18,9 @@
 //!   5 bytes, `damage`.
 //! - [4]: 32-byte records per attack index (the action record's byte 4, as [2]); `attack_turns` their byte 1 for the
 //!   indexes 0..255 (the game reads on past the section's few records): 1 = an action of state 0xE turns to the
-//!   camera's way (0x2C8D70, 0x2C9700).
+//!   camera's way (0x2C8D70, 0x2C9700); `throw_damage` per record the bytes its u32 4 points at, to 0xFF (0x2BFEB0:
+//!   a throw's / hold's damage by the hit count [64FAD0]); `b3` / `b32` bin [3] / [32] as u16s (per attack 6 / 17
+//!   actions, 0x2C1060 / 0x2C11E8).
 //! - [8] `actions_b`: 16-byte records of the actions below 0x1E and from 0x25D (index action - 0x23F) that 0x2C0490
 //!   reads (byte 3 the state, 4, 0xC); the actions 0x1E..0x25C have theirs in the executable (common.json
 //!   "fight"."actions").
@@ -52,9 +54,11 @@ const CHARACTERS: u32 = 26;
 /// action state machines"): (executable, the common action records 0x5AF458 (actions 0x1E..0x25C, 16 bytes), the 23
 /// tests of 0x2BDED8 ({u8 character (0xFF any), u8 state, u16 action} lists; 0 = none), the per-character distance
 /// lists 0x5A81D0 of 0x2C0B50, the move-end actions 0x5B1A18 of 0x2BDAD0, its index remap 0x5AC080 (0x2C4640), the
-/// actions 0x5ABFF8 of 0x2C46A0).
+/// actions 0x5ABFF8 of 0x2C46A0) and the move start 0x2CE0F8's: per character the turn of 0x2BEA48 (0x52F0C8: s16
+/// by +0x34 == 1), per character whether 0x2C2518 swaps actions (0x5AC088) and its {chr|FF, ?, action, to} records
+/// (0x5AC0A8), the moves 0x2C44B8 turns around (0x5AC060).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-type FightTables = (&'static str, u32, [u32; 23], u32, u32, u32, u32);
+type FightTables = (&'static str, u32, [u32; 23], u32, u32, u32, u32, [u32; 4]);
 const FIGHT_TABLES: [FightTables; 1] = [(
     "SLUS_200.71",
     0x5AF458,
@@ -66,6 +70,7 @@ const FIGHT_TABLES: [FightTables; 1] = [(
     0x5B1A18,
     0x5AC080,
     0x5ABFF8,
+    [0x52F0C8, 0x5AC088, 0x5AC0A8, 0x5AC060],
 )];
 /// The common action records (0x1E..0x25C) and the move-end table's entries (the game writes past entry 251).
 const COMMON_ACTIONS: u32 = 0x23F;
@@ -119,6 +124,19 @@ fn fight_tables(e: &Exe, t: &FightTables) -> Option<Value> {
         "move_ends": (0..MOVE_ENDS).map(|i| Some([u16at(t.4 + 4 * i)?, u16at(t.4 + 4 * i + 2)?])).collect::<Option<Vec<_>>>()?,
         "move_end_remap": remap,
         "keep_hit": u16_list(e, t.6)?,
+        "turn_by_character": (0..CHARACTERS)
+            .map(|c| {
+                let p = e.u32(t.7[0] + 4 * c)?;
+                Some([u16at(p)? as i16, u16at(p + 2)? as i16])
+            })
+            .collect::<Option<Vec<_>>>()?,
+        "swap_by_character": (0..CHARACTERS).map(|c| e.byte(t.7[1] + c)).collect::<Option<Vec<_>>>()?,
+        "swaps": (0..64)
+            .map(|i| t.7[2] + 6 * i)
+            .take_while(|&p| u16at(p + 2) != Some(0xFFFF))
+            .map(|p| Some([u16::from(e.byte(p)?), u16::from(e.byte(p + 1)?), u16at(p + 2)?, u16at(p + 4)?]))
+            .collect::<Option<Vec<_>>>()?,
+        "turned_moves": u16_list(e, t.7[3])?,
     }))
 }
 
@@ -336,12 +354,26 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "commands": commands(d, recs(h[1], 4).map(|q| d.u32(q)).collect::<Option<Vec<_>>>()?.into_iter())?,
         "attacks": attacks,
         "hit_parts": hit_parts,
+        "throw_damage": recs(h[4], 32)
+            .map(|q| {
+                let mut p = d.u32(q + 4)?;
+                let mut v = Vec::new();
+                // the last record's pointer is 0xFFFFFFFF
+                while p != u32::MAX && v.len() < 32 && d.byte(p)? != 0xFF {
+                    v.push(d.byte(p)?);
+                    p += 1;
+                }
+                Some(v)
+            })
+            .collect::<Option<Vec<_>>>()?,
         "attack_turns": (0..256).map(|i| d.byte(h[4] + 32 * i + 1).unwrap_or(0)).collect::<Vec<_>>(),
         "actions_b": recs(h[8], 16).map(|p| d.get(p as usize..p as usize + 16)).collect::<Option<Vec<_>>>()?,
         "scripts": scripts(d, h[21], 1024, end(h[21]))?,
         "frames": recs(h[20], 12)
             .map(|p| (0..6).map(|i| Some(u16::from_le_bytes([d.byte(p + 2 * i)?, d.byte(p + 2 * i + 1)?]))).collect())
             .collect::<Option<Vec<Vec<u16>>>>()?,
+        "b3": recs(h[3], 2).map(|p| Some(u16::from_le_bytes([d.byte(p)?, d.byte(p + 1)?]))).collect::<Option<Vec<_>>>()?,
+        "b32": recs(h[32], 2).map(|p| Some(u16::from_le_bytes([d.byte(p)?, d.byte(p + 1)?]))).collect::<Option<Vec<_>>>()?,
         "down_time": pairs(25)?,
         "down_time_thrown": pairs(26)?,
         "down_time_foe": pairs(29)?,

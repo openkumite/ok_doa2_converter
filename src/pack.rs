@@ -226,6 +226,8 @@ mod tests {
         assert_eq!(f["state_tests"].as_array().map(Vec::len), Some(23));
         assert_eq!(f["move_ends"][2], serde_json::json!([0, 2]));
         assert_eq!((k["attack_turns"][0].as_u64(), k["actions_b"].as_array().map(Vec::len)), (Some(1), Some(64)));
+        assert_eq!((f["turned_moves"][0].as_u64(), f["swaps"].as_array().map(Vec::len)), (Some(8425), Some(18)));
+        assert_eq!((k["throw_damage"][0].clone(), k["b32"][14].as_u64()), (serde_json::json!([20]), Some(0)));
         assert_eq!(m["gameplay"].as_array().map(Vec::len), Some(14));
         assert!(!out.join(".work").exists());
         std::fs::remove_dir_all(&out).unwrap();
