@@ -81,12 +81,12 @@ pub unsafe extern "C" fn ee_free(ptr: *mut u8, len: usize) {
 pub unsafe extern "C" fn ee_init(elf_ptr: *const u8, elf_len: usize) -> i32 {
     std::panic::set_hook(Box::new(|info| log(&format!("panic: {}", info))));
     let elf = unsafe { std::slice::from_raw_parts(elf_ptr, elf_len) };
-    if elf.len() < 0x30C6D0 + 8 * 1722 || &elf[..4] != b"\x7fELF" {
-        log("ee_init: not the SLPS_250.26 ELF");
-        return -1;
-    }
-    unsafe {
-        M = Some(Machine::new(elf, Box::new(HostFiles)));
+    match Machine::new(elf, Box::new(HostFiles)) {
+        Ok(m) => unsafe { M = Some(m) },
+        Err(e) => {
+            log(&format!("ee_init: {e}"));
+            return -1;
+        }
     }
     0
 }

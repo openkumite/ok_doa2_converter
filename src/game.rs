@@ -18,7 +18,7 @@ pub struct Opts {
 pub fn run(o: &Opts) -> Result<()> {
     let elf = std::fs::read(&o.elf)?;
     let script = ee::parse_script(&o.script).map_err(|e| anyhow!(e))?;
-    let mut m = ee::Machine::new(&elf, Box::new(ee::machine::DirFiles(o.files.clone())));
+    let mut m = ee::Machine::new(&elf, Box::new(ee::machine::DirFiles(o.files.clone()))).map_err(|e| anyhow!(e))?;
     m.crc = o.crc;
     if let Some(p) = &o.load_state {
         m.load_state(&std::fs::read(p)?).map_err(|e| anyhow!(e))?;
@@ -38,9 +38,9 @@ pub fn run(o: &Opts) -> Result<()> {
             w.write_all(m.json.as_bytes())?;
             w.write_all(b"\n")?;
         }
-        let (s, ms) = (m.u8(ee::machine::SCENE), m.u8(ee::machine::MENU_STATE));
+        let (s, ms) = (m.u8(m.r.scene), m.u8(m.r.menu_state));
         if s != scene || ms != menu {
-            eprintln!("step {:5} frame {:5}: scene {} menu_state {} title_state {}", step, m.frame, s, ms, m.u8(ee::machine::TITLE_STATE));
+            eprintln!("step {:5} frame {:5}: scene {} menu_state {} title_state {}", step, m.frame, s, ms, m.u8(m.r.title_state));
             scene = s;
             menu = ms;
         }

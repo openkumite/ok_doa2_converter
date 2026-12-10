@@ -1,4 +1,4 @@
-//! The whole-game machine of menu_ref.py: boots SLPS_250.26 from main with the same HLE hooks
+//! The whole-game machine of menu_ref.py: boots SLPS_250.26 or SLUS_200.71 (`Release`) from main with the same HLE hooks
 //! (IOP RPC file loads and sound-bank completion, SIF, libmc "no card", libpad, VSync = end of frame,
 //! MFIFO kick, chunk draws, kernel syscall stubs, event log wrappers), and builds one JSON object per frame.
 
@@ -7,21 +7,112 @@ use crate::gs::{self, Gs, Owner};
 use crate::json::Js;
 use crate::mem::{GifItem, Mem};
 
-pub const MAIN: u32 = 0x2BA290;
-pub const SCENE: u32 = 0x67B373;
-pub const TITLE_STATE: u32 = 0x67B38C;
-pub const MENU_STATE: u32 = 0x5E3608;
-pub const LANG: u32 = 0x4A6E2E;
-pub const STAGE_SLOT: u32 = 0x67B1CE;
-pub const STAGE_OF_SLOT: u32 = 0x67B160;
-pub const CAM_EYE: u32 = 0x67B310;
-pub const CAM_TGT: u32 = 0x67B320;
-pub const CAM_FOV: u32 = 0x67B330;
-pub const BONES: u32 = 0x4A2D50;
+/// One release's addresses: code the machine hooks and the RAM the frame JSON reads.
+pub struct Release {
+    pub boot: &'static str,
+    /// VA of the ROM_00.BIN path records `{u32 0, char* "host0:..."}` (the first is bin/comon.mot)
+    pub paths: u32,
+    pub main: u32,
+    /// stack top crt0's SetupThread gives main
+    pub sp: u32,
+    /// $gp crt0 sets (.reginfo)
+    pub gp: u32,
+    /// IOP reboot / module load, CD + display init, SIF RPC init, sound driver bind, sceSifInitRpc, printf
+    pub stubs: [u32; 6],
+    /// sceSifBindRpc / CallRpc / CheckStatRpc
+    pub sif: [u32; 3],
+    /// the game's IOP command function
+    pub rpc: u32,
+    /// the IOP completion counter the sound commands bump
+    pub counter: u32,
+    pub kick: u32,
+    pub syncv: u32,
+    /// sceMcSync / GetInfo / GetDir
+    pub mc: [u32; 3],
+    pub chunk_draw: [u32; 6],
+    /// scePadGetSlotMax / GetState / InfoMode / Read
+    pub pad: [u32; 4],
+    /// kernel syscall stubs `li v1, n; syscall; jr ra; nop` (start, end)
+    pub syscalls: (u32, u32),
+    /// IOP wait (its caller is recorded)
+    pub iop_wait: u32,
+    /// se, se2, bgm, bgm_5428, bgm_59c0, bgm_5bb0, voice, sound queue (names are SLPS_250.26's)
+    pub sound: [u32; 8],
+    pub scene: u32,
+    pub title_state: u32,
+    pub menu_state: u32,
+    /// the language byte set to 1 (USA) at step 3 (None: the release boots in English)
+    pub lang: Option<u32>,
+    pub stage_slot: u32,
+    pub stage_of_slot: u32,
+    pub cam: u32,
+    pub bones: u32,
+}
+
+/// Japan (the user's addresses, docs/formats/menu.md).
+pub const SLPS: Release = Release {
+    boot: "SLPS_250.26",
+    paths: 0x50B6D0,
+    main: 0x2BA290,
+    sp: 0x694F00,
+    gp: 0x67F570,
+    stubs: [0x2B8850, 0x2B4FA0, 0x2B87E8, 0x2B50A8, 0x3BEC88, 0x3B68F0],
+    sif: [0x3BF2F8, 0x3BF4A8, 0x3BF660],
+    rpc: 0x2B6010,
+    counter: 0x5C1640,
+    kick: 0x2AEBB0,
+    syncv: 0x3A60F0,
+    mc: [0x3B2930, 0x3B2A70, 0x3B2BA8],
+    chunk_draw: [0x2AE890, 0x2AF298, 0x2AF468, 0x2AF5F8, 0x2AFB58, 0x2AFD20],
+    pad: [0x3AC858, 0x3ABF88, 0x3AC260, 0x3ABF40],
+    syscalls: (0x3BC400, 0x3BCC90),
+    iop_wait: 0x2B4848,
+    sound: [0x2B68A8, 0x2B6A08, 0x2B51F8, 0x2B5428, 0x2B59C0, 0x2B5BB0, 0x2B8328, 0x3B35E8],
+    scene: 0x67B373,
+    title_state: 0x67B38C,
+    menu_state: 0x5E3608,
+    lang: Some(0x4A6E2E),
+    stage_slot: 0x67B1CE,
+    stage_of_slot: 0x67B160,
+    cam: 0x67B310,
+    bones: 0x4A2D50,
+};
+
+/// USA: the same functions found in SLUS_200.71 (doa2core RE.md "SLUS_200.71").
+pub const SLUS: Release = Release {
+    boot: "SLUS_200.71",
+    paths: 0x4F2580,
+    main: 0x2B4318,
+    sp: 0x667600,
+    gp: 0x652970,
+    stubs: [0x2B28D0, 0x2AF020, 0x2B2868, 0x2AF128, 0x3ADEC8, 0x3A5B48],
+    sif: [0x3AE538, 0x3AE6E8, 0x3AE8A0],
+    rpc: 0x2B0090,
+    counter: 0x5A4700,
+    kick: 0x2A8C20,
+    syncv: 0x395348,
+    mc: [0x3A1B88, 0x3A1CC8, 0x3A1E00],
+    chunk_draw: [0x2A8900, 0x2A9308, 0x2A94D8, 0x2A9668, 0x2A9BC8, 0x2A9D90],
+    pad: [0x39BAB0, 0x39B1E0, 0x39B4B8, 0x39B198],
+    syscalls: (0x3AB640, 0x3ABED0),
+    iop_wait: 0x2AE8B8,
+    sound: [0x2B0928, 0x2B0A88, 0x2AF278, 0x2AF4A8, 0x2AFA40, 0x2AFC30, 0x2B23A8, 0x3A2840],
+    scene: 0x64E4DF,
+    title_state: 0x64E4F4,
+    menu_state: 0x5C5B88,
+    lang: None,
+    stage_slot: 0x64E34E,
+    stage_of_slot: 0x64E2E0,
+    cam: 0x64E480,
+    bones: 0x48C4E0,
+};
+
 pub const STEP_BUDGET: u64 = 60_000_000;
 
-const INIT_STUBS: [u32; 5] = [0x2B8850, 0x2B4FA0, 0x2B87E8, 0x2B50A8, 0x3BEC88];
-pub const CHUNK_DRAW: [u32; 6] = [0x2AE890, 0x2AF298, 0x2AF468, 0x2AF5F8, 0x2AFB58, 0x2AFD20];
+/// The release `elf` is: the one whose path records start with bin/comon.mot.
+pub fn release(elf: &[u8]) -> Option<&'static Release> {
+    [&SLPS, &SLUS].into_iter().find(|r| path_table(elf, r).first().map(String::as_str) == Some("bin/comon.mot"))
+}
 
 /// pad bits as the game stores them
 pub fn button(name: &str) -> Option<u16> {
@@ -62,18 +153,18 @@ impl FileSource for DirFiles {
     }
 }
 
-/// ELF path table: 1722 host file paths (without the device prefix).
-pub fn path_table(elf: &[u8]) -> Vec<String> {
-    let base = 0x50B6D0 - 0x3C6000 + 0x1C7000;
-    (0..1722)
-        .map(|i| {
-            let p = u32::from_le_bytes(elf[base + 8 * i + 4..base + 8 * i + 8].try_into().unwrap()) as usize;
-            let o = p - 0x3C6000 + 0x1C7000;
-            let e = o + elf[o..].iter().position(|&c| c == 0).unwrap_or(0);
-            let s: String = elf[o..e].iter().map(|&c| c as char).collect();
-            s.split_once(':').map(|x| x.1.to_string()).unwrap_or(s)
-        })
-        .collect()
+/// ELF path table: the host file paths (without the device prefix), up to the first record that is not one.
+pub fn path_table(elf: &[u8], r: &Release) -> Vec<String> {
+    let u32at = |o: usize| elf.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    // both releases load the executable at 0x200000 from file offset 0x1000
+    let off = |va: u32| (va as usize).checked_sub(0x1FF000);
+    let mut out = Vec::new();
+    while let Some(o) = off(r.paths + 8 * out.len() as u32 + 4).and_then(u32at).and_then(off) {
+        let Some(s) = elf.get(o..).and_then(|t| t.split(|&c| c == 0).next()) else { break };
+        let Some(p) = s.strip_prefix(b"host0:") else { break };
+        out.push(p.iter().map(|&c| c as char).collect());
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +192,8 @@ enum Hook {
     Kick,
     SyncV,
     McSync,
+    /// sceMcGetInfo / GetDir: no card at once; McSync reports this libmc function number
+    McCall(u32),
     ChunkDraw(u32),
     PadSlotMax,
     PadInfoMode,
@@ -134,6 +227,7 @@ pub enum StepResult {
 }
 
 pub struct Machine {
+    pub r: &'static Release,
     pub c: Cpu,
     pub frame: u32,
     /// number of step() calls (the boot loop index of gen_menu / menu_ref.boot)
@@ -148,6 +242,8 @@ pub struct Machine {
     pub paths: Vec<String>,
     pub gs: Gs,
     pub crc: bool,
+    /// the last memory card function started (`Hook::McCall`)
+    mc_func: u32,
     /// instructions executed (all frames)
     pub icount: u64,
     hooks: Vec<Hook>,
@@ -184,11 +280,14 @@ fn psp_offs(d: &[u8]) -> Option<Vec<u32>> {
 }
 
 impl Machine {
-    pub fn new(elf: &[u8], files: Box<dyn FileSource>) -> Machine {
+    pub fn new(elf: &[u8], files: Box<dyn FileSource>) -> Result<Machine, String> {
+        let r = release(elf).ok_or("not SLUS_200.71 or SLPS_250.26 (no ROM_00.BIN path records where they are)")?;
         let m = Mem::new(elf);
         let mut c = Cpu::new(m);
-        c.r[29] = 0x694F00;
+        c.r[29] = r.sp as u64;
+        c.r[28] = r.gp as u64;
         let mut mm = Machine {
+            r,
             c,
             frame: 0,
             steps: 0,
@@ -199,18 +298,19 @@ impl Machine {
             events: Vec::new(),
             draws: Vec::new(),
             caller: 0,
-            paths: path_table(elf),
+            paths: path_table(elf, r),
             gs: Gs::new(),
             crc: false,
+            mc_func: 0,
             icount: 0,
             hooks: Vec::new(),
             files,
             json: String::new(),
         };
         mm.install_hooks();
-        mm.c.pc = MAIN;
+        mm.c.pc = r.main;
         mm.c.r[31] = 0xff0;
-        mm
+        Ok(mm)
     }
 
     fn hook(&mut self, pc: u32, h: Hook) {
@@ -220,27 +320,28 @@ impl Machine {
     }
 
     fn install_hooks(&mut self) {
-        for a in INIT_STUBS.iter().chain([0x3B68F0].iter()) {
-            self.hook(*a, Hook::Ret(0));
+        let r = self.r;
+        for a in r.stubs {
+            self.hook(a, Hook::Ret(0));
         }
-        self.hook(0x3BF2F8, Hook::Bind);
-        self.hook(0x3BF4A8, Hook::Ret(0));
-        self.hook(0x3BF660, Hook::Ret(0));
-        self.hook(0x2B6010, Hook::Rpc);
-        self.hook(0x2AEBB0, Hook::Kick);
-        self.hook(0x3A60F0, Hook::SyncV);
-        self.hook(0x3B2930, Hook::McSync);
-        self.hook(0x3B2A70, Hook::Ret(0));
-        self.hook(0x3B2BA8, Hook::Ret(0));
-        for a in CHUNK_DRAW {
+        self.hook(r.sif[0], Hook::Bind);
+        self.hook(r.sif[1], Hook::Ret(0));
+        self.hook(r.sif[2], Hook::Ret(0));
+        self.hook(r.rpc, Hook::Rpc);
+        self.hook(r.kick, Hook::Kick);
+        self.hook(r.syncv, Hook::SyncV);
+        self.hook(r.mc[0], Hook::McSync);
+        self.hook(r.mc[1], Hook::McCall(1));
+        self.hook(r.mc[2], Hook::McCall(0xD));
+        for a in r.chunk_draw {
             self.hook(a, Hook::ChunkDraw(a));
         }
-        self.hook(0x3AC858, Hook::PadSlotMax);
-        self.hook(0x3ABF88, Hook::Ret(6));
-        self.hook(0x3AC260, Hook::PadInfoMode);
-        self.hook(0x3ABF40, Hook::PadRead);
-        let mut pc = 0x3BC400;
-        while pc < 0x3BCC90 {
+        self.hook(r.pad[0], Hook::PadSlotMax);
+        self.hook(r.pad[1], Hook::Ret(6));
+        self.hook(r.pad[2], Hook::PadInfoMode);
+        self.hook(r.pad[3], Hook::PadRead);
+        let mut pc = r.syscalls.0;
+        while pc < r.syscalls.1 {
             let w = self.c.m.rd32(pc);
             if w & 0xffff_0000 == 0x2403_0000 {
                 let v: i64 = match w as u16 as i16 {
@@ -254,17 +355,18 @@ impl Machine {
             }
             pc += 16;
         }
-        let first = self.c.decode(0x2B4848);
-        self.hook(0x2B4848, Hook::Wrap(0x2B4848, first, WrapCb::Caller));
+        let first = self.c.decode(r.iop_wait);
+        self.hook(r.iop_wait, Hook::Wrap(r.iop_wait, first, WrapCb::Caller));
+        let [se, se2, bgm, b5428, b59c0, b5bb0, voice, sq] = r.sound;
         for (a, kind, n) in [
-            (0x2B68A8u32, "se", 1usize),
-            (0x2B6A08, "se2", 2),
-            (0x2B51F8, "bgm", 1),
-            (0x2B5428, "bgm_5428", 2),
-            (0x2B59C0, "bgm_59c0", 2),
-            (0x2B5BB0, "bgm_5bb0", 2),
-            (0x2B8328, "voice", 1),
-            (0x3B35E8, "sq", 3),
+            (se, "se", 1usize),
+            (se2, "se2", 2),
+            (bgm, "bgm", 1),
+            (b5428, "bgm_5428", 2),
+            (b59c0, "bgm_59c0", 2),
+            (b5bb0, "bgm_5bb0", 2),
+            (voice, "voice", 1),
+            (sq, "sq", 3),
         ] {
             let first = self.c.decode(a);
             self.hook(a, Hook::Wrap(a, first, WrapCb::Ev(kind, n)));
@@ -328,8 +430,8 @@ impl Machine {
             let v = self.c.m.rd32(args[2]).wrapping_add(1);
             self.c.m.wr(args[2], 4, v as u64);
         } else if matches!(cmd, 0xE01 | 0xF01 | 0xF81) {
-            let v = self.c.m.rd32(0x5C1640).wrapping_add(1);
-            self.c.m.wr(0x5C1640, 4, v as u64);
+            let v = self.c.m.rd32(self.r.counter).wrapping_add(1);
+            self.c.m.wr(self.r.counter, 4, v as u64);
         }
         // every other IOP command (sound driver, streams) is reported, for the browser's audio side
         if !matches!(cmd, 0xC00 | 0x8C00 | 0x8E00 | 0xB00) {
@@ -364,7 +466,16 @@ impl Machine {
                 self.ret((self.frame & 1) as u64);
                 return Ok(true);
             }
+            Hook::McCall(f) => {
+                self.mc_func = f;
+                self.ret(0);
+            }
             Hook::McSync => {
+                // SLUS_200.71 dispatches on the finished function's number
+                let cmd = self.c.r[5] as u32;
+                if cmd != 0 {
+                    self.c.m.wr(cmd, 4, self.mc_func as u64);
+                }
                 let res = self.c.r[6] as u32;
                 if res != 0 {
                     self.c.m.wr(res, 4, 0xffff_fff5);
@@ -478,8 +589,8 @@ impl Machine {
 
     /// One game frame (menu_ref.Machine.step + gs_frame) and its JSON record in `self.json`.
     pub fn step(&mut self) -> Result<StepResult, String> {
-        if self.steps == 3 {
-            self.c.m.wr(LANG, 1, 1); // USA language, as gen_menu / menu_ref.boot
+        if let (3, Some(lang)) = (self.steps, self.r.lang) {
+            self.c.m.wr(lang, 1, 1); // USA language, as gen_menu / menu_ref.boot
         }
         self.steps += 1;
         self.c.m.gif.clear();
@@ -578,24 +689,25 @@ impl Machine {
     fn build_json(&mut self) {
         let mut js = Js::new();
         let m = &self.c.m;
-        let scene = m.rd8(SCENE);
-        let slot = m.rd8(STAGE_SLOT);
+        let r = self.r;
+        let scene = m.rd8(r.scene);
+        let slot = m.rd8(r.stage_slot);
         js.raw("{");
         js.key("frame");
         js.int(self.frame as i64);
         js.key("scene");
         js.int(scene as i64);
         js.key("menu_state");
-        js.int(m.rd8(MENU_STATE) as i64);
+        js.int(m.rd8(r.menu_state) as i64);
         js.key("title_state");
-        js.int(m.rd8(TITLE_STATE) as i64);
+        js.int(m.rd8(r.title_state) as i64);
         js.key("stage_slot");
         js.int(slot as i64);
         js.key("stage");
-        js.int(m.rd8(STAGE_OF_SLOT.wrapping_add(slot as u32)) as i64);
+        js.int(m.rd8(r.stage_of_slot.wrapping_add(slot as u32)) as i64);
         js.key("cam");
         js.raw("{");
-        for (k, a, n) in [("eye", CAM_EYE, 3), ("tgt", CAM_TGT, 3)] {
+        for (k, a, n) in [("eye", r.cam, 3), ("tgt", r.cam + 0x10, 3)] {
             js.key(k);
             js.raw("[");
             for i in 0..n {
@@ -605,7 +717,7 @@ impl Machine {
             js.raw("]");
         }
         js.key("fov");
-        js.f32(m.rf32(CAM_FOV));
+        js.f32(m.rf32(r.cam + 0x20));
         js.raw("}");
         js.key("bones");
         js.raw("[");
@@ -618,7 +730,7 @@ impl Machine {
                     js.raw("[");
                     for i in 0..16u32 {
                         js.sep();
-                        js.f32(m.rf32(BONES + p * 0x5C0 + b * 64 + 4 * i));
+                        js.f32(m.rf32(r.bones + p * 0x5C0 + b * 64 + 4 * i));
                     }
                     js.raw("]");
                 }

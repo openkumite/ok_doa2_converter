@@ -12,7 +12,8 @@ alpha.
 
 It reads Dead or Alive 2 Hardcore USA (SLUS-20071) and Japan (SLPS-25026) only and refuses any other disc
 (`src/pack.rs`, from `SYSTEM.CNF`; the executable's tables per release: `character::RELEASES`). The research tool's
-`ee` emulator runs the Japanese executable only. Images: everything `ok_converter_common::disc` opens (.iso, .cue/.bin, .chd, ... also inside .zip / .7z).
+`ee` emulator runs both (`ee::machine::Release`; on the USA disc X confirms, and the pad script starts after the
+memory card notice: `start@700:3,start@800:3,cross@1000,cross@1100,cross@1200` reaches a STORY fight). Images: everything `ok_converter_common::disc` opens (.iso, .cue/.bin, .chd, ... also inside .zip / .7z).
 
 ## OpenKumite's pack
 
