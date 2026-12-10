@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts"}
-//! gameplay/common.json     {"commands", "scripts"}: the executable's command lists (0x5AF398 in SLUS_200.71) and
+//! gameplay/common.json     {"commands", "scripts", "input"}: the executable's command lists (0x5AF398 in SLUS_200.71), the
+//!                          set chooser's tables (`INPUT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
 //! ```
 //!
@@ -27,6 +28,65 @@ use std::path::Path;
 // shortcut: only SLUS_200.71's address is known; SLPS_250.26 packs get no common lists until it is found by content.
 const COMMON_LISTS: [(&str, u32); 1] = [("SLUS_200.71", 0x5AF398)];
 const COMMON_SETS: u32 = 34;
+
+/// The executable's tables the set chooser 0x20CEF0 reads, per release (SLUS_200.71 addresses; doa2core RE.md "set
+/// chooser"): (executable, the "keep" action list 0x3B7FB0, its per-character pointers 0x3B80D8, the set remap pairs
+/// 0x3B8178, the free-step direction codes 0x3B8268, numpad directions 0x3B8248, actions 0x3B81E8 / turned 0x3B8200,
+/// the foe-move lists per character 0x3B52D8 (0x203408)).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+const INPUT_TABLES: [(&str, [u32; 8]); 1] =
+    [("SLUS_200.71", [0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8])];
+const CHARACTERS: u32 = 26;
+
+/// A 0xFFFF-terminated u16 list at `a` (at most 256).
+fn u16_list(e: &Exe, a: u32) -> Option<Vec<u16>> {
+    let mut v = Vec::new();
+    for i in 0..256 {
+        let w = u16::from_le_bytes([e.byte(a + 2 * i)?, e.byte(a + 2 * i + 1)?]);
+        if w == 0xFFFF {
+            return Some(v);
+        }
+        v.push(w);
+    }
+    None
+}
+
+/// The set chooser's tables as JSON (`INPUT_TABLES`).
+fn input_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
+    let u16s = |a: u32, n: u32| {
+        (0..n)
+            .map(|i| Some(u16::from_le_bytes([e.byte(a + 2 * i)?, e.byte(a + 2 * i + 1)?])))
+            .collect::<Option<Vec<_>>>()
+    };
+    let by_chr = |a: u32| {
+        (0..CHARACTERS)
+            .map(|c| match e.u32(a + 4 * c)? {
+                0 => Some(Vec::new()),
+                p => u16_list(e, p),
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    let mut remap = Vec::new();
+    for i in 0..32 {
+        let w = u16s(t[2] + 4 * i, 2)?;
+        if w.first().is_none_or(|&f| (f as i16) < 0) {
+            break;
+        }
+        remap.push(w);
+    }
+    Some(json!({
+        "keep": u16_list(e, t[0])?,
+        "keep_by_character": by_chr(t[1])?,
+        "set_remap": remap,
+        "free_step": {
+            "codes": u16s(t[3], 8)?,
+            "numpad": (0..8).map(|i| e.u32(t[4] + 4 * i)).collect::<Option<Vec<_>>>()?,
+            "actions": u16s(t[5], 10)?,
+            "actions_turned": u16s(t[6], 10)?,
+        },
+        "foe_moves_by_character": by_chr(t[7])?,
+    }))
+}
 
 /// Arguments per matcher op (doa2core re/cmds.py: all 3885 entries of the disc parse to an ACT with these).
 fn args(op: u8) -> usize {
@@ -214,7 +274,15 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
         }
         None => json!([]),
     };
-    std::fs::write(dir.join("common.json"), serde_json::to_vec(&json!({"commands": lists, "scripts": cm_scripts}))?)?;
+    let input = match INPUT_TABLES.iter().find(|c| c.0 == boot) {
+        Some(&(_, t)) => input_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the set chooser's tables do not parse")?,
+        None => Value::Null,
+    };
+    std::fs::write(
+        dir.join("common.json"),
+        serde_json::to_vec(&json!({"commands": lists, "scripts": cm_scripts, "input": input}))?,
+    )?;
     Ok(names)
 }
 
