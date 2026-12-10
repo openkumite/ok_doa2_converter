@@ -1,4 +1,4 @@
-//! ROM_00.BIN archive: the file directory lives inside the game executable (SLPS_250.26)
+//! ROM_00.BIN archive: the file directory lives inside the game executable (SLUS_200.71, SLPS_250.26)
 //! as an array of `{char* path; u32 0}` records followed directly by `{u32 offset; u32 size}`
 //! records (byte offsets into ROM_00.BIN). The tables are located by pattern so this also
 //! works if the executable layout shifts between releases.
@@ -88,11 +88,7 @@ pub fn read_directory(elf_bytes: &[u8], rom_size: u64) -> Result<Vec<RomFile>> {
 }
 
 pub fn load(raw_dir: &std::path::Path) -> Result<(Vec<RomFile>, std::fs::File)> {
-    let elf_path = std::fs::read_dir(raw_dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .find(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("SLPS_")).unwrap_or(false))
-        .context("game executable SLPS_* not found")?;
+    let elf_path = crate::character::exe_in(raw_dir).context("game executable SLUS_200.71 / SLPS_250.26 not found")?;
     let rom = std::fs::File::open(raw_dir.join("ROM_00.BIN")).context("ROM_00.BIN")?;
     let size = rom.metadata()?.len();
     Ok((read_directory(&std::fs::read(&elf_path)?, size)?, rom))

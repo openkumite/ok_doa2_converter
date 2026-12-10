@@ -1,6 +1,6 @@
 # ok_doa2_converter
 
-Converts your own Dead or Alive 2 Hardcore disc (PlayStation 2, Japan SLPS-25026) into a pack of its fighters,
+Converts your own Dead or Alive 2 Hardcore disc (PlayStation 2, USA SLUS-20071 or Japan SLPS-25026) into a pack of its fighters,
 motions and stages for OpenKumite (an open-source 3D fighting game engine, a separate project), and **doa2conv**, a
 research tool that converts every asset of the disc into modern formats, runs the game's own code headless in an EE
 emulator and serves a local HTML5 gallery (`--features cli`; docs/doa2conv.md). Dead or Alive 2 in OpenKumite is an
@@ -10,13 +10,14 @@ alpha.
 > trademark of Koei Tecmo. This repository contains no game data: you need your own legally obtained disc, which the
 > converter reads on your computer. Do not ask for, or share, disc images or converted files.
 
-It reads Dead or Alive 2 Hardcore (Japan, SLPS-25026) only and refuses any other disc (`src/pack.rs`, from
-`SYSTEM.CNF`). Images: everything `ok_converter_common::disc` opens (.iso, .cue/.bin, .chd, ... also inside .zip / .7z).
+It reads Dead or Alive 2 Hardcore USA (SLUS-20071) and Japan (SLPS-25026) only and refuses any other disc
+(`src/pack.rs`, from `SYSTEM.CNF`; the executable's tables per release: `character::RELEASES`). The research tool's
+`ee` emulator runs the Japanese executable only. Images: everything `ok_converter_common::disc` opens (.iso, .cue/.bin, .chd, ... also inside .zip / .7z).
 
 ## OpenKumite's pack
 
     cargo build --release --features cli
-    ./target/release/doa2conv pack "DOA2 - Hardcore (Japan) (EnJaFrDeEsIt).zip" pack/
+    ./target/release/doa2conv pack "DOA2 - Hardcore (USA) (En,Ja,Fr,De,Es,It).iso" pack/
 
 The pack's layout and its format number are described at the top of `src/pack.rs`; OpenKumite lists Dead or Alive 2
 when the pack is installed as its `packs/doa2/`.

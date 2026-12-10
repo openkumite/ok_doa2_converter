@@ -1,6 +1,7 @@
-//! ok_doa2_converter: Dead or Alive 2 Hardcore (PS2, SLPS-25026) for OpenKumite. `pack` writes the pack the engine
-//! plays (`pack::convert`); the other modules are doa2conv's, as the user wrote them (rustfmt skips them; their
-//! indexing of the disc's data panics on a bad disc, which `pack::convert` turns into an error).
+//! ok_doa2_converter: Dead or Alive 2 Hardcore (PS2, USA SLUS-20071 or Japan SLPS-25026) for OpenKumite. `pack`
+//! writes the pack the engine plays (`pack::convert`); the other modules are doa2conv's, as the user wrote them
+//! (rustfmt skips them; their indexing of the disc's data panics on a bad disc, which `pack::convert` turns into an
+//! error).
 
 pub mod pack;
 #[rustfmt::skip]

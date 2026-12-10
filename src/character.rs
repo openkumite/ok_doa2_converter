@@ -17,8 +17,17 @@ pub const PARENT: [Option<usize>; NBONES] = [
     Some(2), Some(12), Some(0), Some(1), Some(1), Some(0), Some(17), Some(18), Some(0), Some(20), Some(21),
 ];
 
-const SKEL_PTR_TABLE_VA: u32 = 0x54BC50;
-const COSTUME_TABLE_VA: u32 = 0x47B210;
+/// The releases read, by boot executable: (name, disc, skeleton offset table VA, costume table VA, .data VA).
+/// SLUS_200.71's tables: the same layout found by content (Kasumi's ptr[5] t0/t1, 0xFF000000 slot lists).
+pub const RELEASES: [(&str, &str, u32, u32, u32); 2] = [
+    ("SLPS_250.26", "SLPS-25026", 0x54BC50, 0x47B210, 0x3C6000),
+    ("SLUS_200.71", "SLUS-20071", 0x52ED40, 0x4663E0, 0x3B5280),
+];
+
+/// The release's executable in `dir` (doa2conv's `raw/`).
+pub fn exe_in(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    RELEASES.iter().map(|r| dir.join(r.0)).find(|p| p.is_file())
+}
 const NO_TABLE_ENTRY: [&str; 1] = ["kas08"];
 
 pub fn char_index(prefix: &str) -> Option<usize> {
@@ -113,10 +122,13 @@ impl Frame {
 pub struct Exe {
     d: Vec<u8>,
     segs: Vec<(usize, u32, usize)>,
+    release: (&'static str, &'static str, u32, u32, u32),
 }
 
 impl Exe {
     pub fn load(path: &std::path::Path) -> Result<Self> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let release = *RELEASES.iter().find(|r| r.0 == name).context("not a known release's executable")?;
         let d = std::fs::read(path)?;
         if d.get(0..4) != Some(b"\x7fELF") {
             bail!("not an ELF");
@@ -124,7 +136,7 @@ impl Exe {
         let u = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
         let (phoff, phnum) = (u(0x1c) as usize, u16::from_le_bytes([d[0x2c], d[0x2d]]) as usize);
         let segs = (0..phnum).map(|i| phoff + i * 32).filter(|&p| u(p) == 1).map(|p| (u(p + 4) as usize, u(p + 8), u(p + 16) as usize)).collect();
-        Ok(Self { d, segs })
+        Ok(Self { d, segs, release })
     }
     fn off(&self, va: u32) -> Option<usize> {
         self.segs.iter().find(|(_, b, s)| va >= *b && va < b + *s as u32).map(|(o, b, _)| o + (va - b) as usize)
@@ -138,7 +150,7 @@ impl Exe {
         Some(f32::from_le_bytes(self.d.get(o..o + 4)?.try_into().ok()?) as f64)
     }
     pub fn skeleton_offsets(&self, ch: usize) -> Option<[V3; NBONES]> {
-        let base = self.u32(SKEL_PTR_TABLE_VA + 4 * ch as u32)?;
+        let base = self.u32(self.release.2 + 4 * ch as u32)?;
         let mut t = [[0.0; 3]; NBONES];
         for (i, v) in t.iter_mut().enumerate() {
             let a = base + 16 * i as u32;
@@ -148,11 +160,11 @@ impl Exe {
     }
     /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
     pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
-        let pc = self.u32(COSTUME_TABLE_VA + 4 * ch as u32)?;
+        let pc = self.u32(self.release.3 + 4 * ch as u32)?;
         let mut slots = vec![];
         for k in 0..16 {
             let pl = self.u32(pc + 4 * k)?;
-            if !(0x3C6000..0x700000).contains(&pl) {
+            if !(self.release.4..0x700000).contains(&pl) {
                 break;
             }
             slots.push(pl);

@@ -369,7 +369,14 @@ fn emit_tris(p: &mut crate::gltf::Prim, base: u32, tris: &[[u32; 3]], seen: &mut
 fn stage_names(exe: &[u8]) -> Vec<String> {
     let u32at = |o: usize| u32::from_le_bytes(exe[o..o + 4].try_into().unwrap());
     let Some(pos) = exe.windows(20).position(|w| w == b"- THE WHITE STORM -\0") else { return vec![] };
-    let segs = [(0x1000usize, 0x200000u32, 0x1c5fd0usize), (0x1c7000, 0x3c6000, 0x2ba63d)];
+    // PT_LOAD segments (file offset, vaddr, file size): two in SLPS_250.26, one in SLUS_200.71
+    let ph = |o: usize| exe.get(o..o + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let phnum = exe.get(0x2c..0x2e).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let segs: Vec<(usize, u32, usize)> = (0..phnum)
+        .map(|i| ph(0x1c) as usize + 32 * i)
+        .filter(|&p| ph(p) == 1)
+        .map(|p| (ph(p + 4) as usize, ph(p + 8), ph(p + 16) as usize))
+        .collect();
     let f2v = |o: usize| segs.iter().find(|(off, _, sz)| o >= *off && o < off + sz).map(|(off, va, _)| va + (o - off) as u32);
     let v2f = |v: u32| segs.iter().find(|(_, va, sz)| v >= *va && v < va + *sz as u32).map(|(off, va, _)| off + (v - va) as usize);
     let Some(va) = f2v(pos) else { return vec![] };
@@ -397,7 +404,7 @@ fn stage_names(exe: &[u8]) -> Vec<String> {
 }
 
 pub fn stages(ctx: &Ctx) -> Result<()> {
-    let names = std::fs::read(ctx.src.parent().unwrap_or(&ctx.src).join("raw/SLPS_250.26")).map(|e| stage_names(&e)).unwrap_or_default();
+    let names = crate::character::exe_in(&ctx.src.parent().unwrap_or(&ctx.src).join("raw")).and_then(|p| std::fs::read(p).ok()).map(|e| stage_names(&e)).unwrap_or_default();
     let dirs: Vec<PathBuf> = ctx.files_with_ext("psp").into_iter().filter(|p| p.to_string_lossy().contains("/dat/stage/")).collect();
     dirs.par_iter().for_each(|p| {
         let r: Result<()> = (|| {
@@ -483,7 +490,8 @@ pub fn stages(ctx: &Ctx) -> Result<()> {
 pub fn models(ctx: &Ctx) -> Result<()> {
     use crate::character::{self as chr, Frame, NBONES};
     use crate::gltf;
-    let exe_path = ctx.src.parent().unwrap_or(&ctx.src).join("raw/SLPS_250.26");
+    let raw = ctx.src.parent().unwrap_or(&ctx.src).join("raw");
+    let exe_path = chr::exe_in(&raw).unwrap_or_else(|| raw.join(chr::RELEASES[0].0));
     let exe = chr::Exe::load(&exe_path).map_err(|e| anyhow::anyhow!("{}: {e} (expected next to the unpacked files)", exe_path.display()))?;
     let char_root = ctx.src.join("dat/char");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&char_root)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();

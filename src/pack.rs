@@ -23,22 +23,21 @@ pub const KIND: &str = "doa2";
 pub const FORMAT: i64 = 1;
 /// The folder of the files the game reads (its game root).
 pub const ASSETS: &str = "assets";
-/// The boot executable of the one release the converter reads (its addresses are this executable's).
-pub const BOOT: &str = "SLPS_250.26";
 
 /// The ROM_00.BIN members the pack is made from: the fighters, their motions and the stages.
 const NEEDED: [&str; 3] = ["dat/char/", "dat/stage/", "bin/"];
 
-/// The executable `SYSTEM.CNF`'s `BOOT2 = cdrom0:\SLPS_250.26;1` names; any other is refused (another release's
-/// addresses would read garbage).
-pub fn check_boot(cnf: &[u8]) -> Result<()> {
+/// The release (`character::RELEASES`) whose executable `SYSTEM.CNF`'s `BOOT2 = cdrom0:\SLUS_200.71;1` names; any
+/// other is refused (another release's addresses would read garbage).
+pub fn check_boot(cnf: &[u8]) -> Result<(&'static str, &'static str)> {
     let text = String::from_utf8_lossy(cnf);
     let boot = text
         .lines()
         .find_map(|l| l.split_once("cdrom0:\\").map(|(_, r)| r.split(';').next().unwrap_or_default().trim()));
     match boot {
-        Some(BOOT) => Ok(()),
-        Some(other) => bail!("this disc boots {other}: not Dead or Alive 2 Hardcore (Japan, SLPS-25026)"),
+        Some(b) => crate::character::RELEASES.iter().find(|r| r.0 == b).map(|r| (r.0, r.1)).ok_or_else(|| {
+            anyhow!("this disc boots {b}: not Dead or Alive 2 Hardcore (USA SLUS-20071 or Japan SLPS-25026)")
+        }),
         None => bail!("SYSTEM.CNF names no boot executable: not a PlayStation 2 game disc"),
     }
 }
@@ -64,14 +63,14 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
         let (lba, size) = iso.find(name).with_context(|| format!("the disc has no {name}"))?;
         iso.read_file(lba, size)
     };
-    check_boot(&file("SYSTEM.CNF")?)?;
-    let exe = file(BOOT)?;
+    let (boot, disc_id) = check_boot(&file("SYSTEM.CNF")?)?;
+    let exe = file(boot)?;
     let (rom_lba, rom_size) = iso.find("ROM_00.BIN").context("the disc has no ROM_00.BIN")?;
     let files = crate::rom::read_directory(&exe, u64::from(rom_size))?;
 
     // doa2conv's layout: raw/<executable>, files/<ROM_00.BIN member>
     std::fs::create_dir_all(work.join("raw"))?;
-    std::fs::write(work.join("raw").join(BOOT), &exe)?;
+    std::fs::write(work.join("raw").join(boot), &exe)?;
     let src = work.join("files");
     let mut n = 0;
     for f in files.iter().filter(|f| NEEDED.iter().any(|d| f.path.starts_with(d))) {
@@ -110,12 +109,15 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     if fighters.is_empty() || stages.is_empty() {
         bail!("the disc gave {} fighters and {} stages", fighters.len(), stages.len());
     }
-    let warnings = ctx.errors.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
+    // (paths relative to the disc's files: the work folder is gone after the conversion)
+    let files = format!("{}/", ctx.src.display());
+    let warnings: Vec<String> =
+        ctx.errors.lock().map_err(|_| anyhow!("conversion poisoned"))?.iter().map(|w| w.replace(&files, "")).collect();
     log(&format!("[doa2] {} fighters' costumes, {} stages; the fingerprint", fighters.len(), stages.len()));
     let manifest = json!({
         "pack": KIND,
         "format": FORMAT,
-        "source": {"disc": "SLPS-25026", "image": image.image},
+        "source": {"disc": disc_id, "image": image.image},
         "fingerprint": format!("{:016x}", fingerprint(&assets)?),
         "fighters": fighters,
         "stages": stages,
@@ -150,8 +152,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_slps_25026_boots() {
+    fn only_known_releases_boot() {
         assert!(check_boot(b"BOOT2 = cdrom0:\\SLPS_250.26;1\nVER = 1.00\n").is_ok());
+        assert_eq!(check_boot(b"BOOT2 = cdrom0:\\SLUS_200.71;1\nVER = 1.12\n").unwrap().1, "SLUS-20071");
         assert!(check_boot(b"BOOT2 = cdrom0:\\SLUS_200.01;1\n").is_err());
         assert!(check_boot(b"").is_err());
     }
