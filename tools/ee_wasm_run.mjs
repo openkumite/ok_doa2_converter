@@ -39,7 +39,7 @@ const env = {
   host_file_read: (idx, dst) => { const d = file(idx); if (!d) return -1; new Uint8Array(mem.buffer, dst, d.length).set(d); return d.length; },
   host_log: (p, n) => console.error(Buffer.from(mem.buffer, p, n).toString('utf8')),
 };
-const { instance } = await WebAssembly.instantiate(fs.readFileSync(ROOT + '/doa2conv/target/wasm32-unknown-unknown/release/ee.wasm'), { env });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(ROOT + '/target/wasm32-unknown-unknown/release/ee.wasm'), { env });
 const ex = instance.exports;
 mem = ex.memory;
 const p = ex.ee_alloc(elf.length);

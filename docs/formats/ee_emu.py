@@ -1,9 +1,10 @@
 """Minimal R5900 (EE) user-mode interpreter used by stage_objects_ref.py to run DOA2 stage code offline.
 Integer core + COP1 (single) + COP2 macro mode (VU0) + the MMI ops the game uses.
 Pure Python. Unknown opcodes raise EmuError."""
+import os
 import struct
 
-ELF = '/Users/user/Downloads/doa2-converter/work/raw/SLPS_250.26'
+ELF = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'work', 'raw', 'SLPS_250.26')
 M64 = (1 << 64) - 1
 M128 = (1 << 128) - 1
 GP = 0x0067f570

@@ -20,7 +20,7 @@ import os
 import struct
 import sys
 
-ROOT = '/Users/user/Downloads/doa2-converter'
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 STAGE_DIR = ROOT + '/work/files/dat/stage'
 IMG_DIR = ROOT + '/out/images/stage'
 

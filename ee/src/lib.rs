@@ -1,3 +1,4 @@
+#![allow(clippy::all)] // the user's EE emulator, as written
 //! `ee`: DOA2 Hardcore (SLPS_250.26) running on a Rust port of the pure-Python EE emulator
 //! (docs/formats/ee_emu.py + docs/formats/menu_ref.py).  Native (rlib, used by `doa2conv game`) and
 //! WebAssembly (cdylib, see wasm.rs for the C ABI).  One `Machine::step()` = one game frame; the frame's

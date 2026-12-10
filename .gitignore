@@ -1,10 +1,8 @@
-# Game data and generated output (copyrighted, multi-GB): never commit
-*.zip
-*.iso
+/target
 /work/
 /out/
-# Build output
-/doa2conv/target/
+*.zip
+*.iso
 .DS_Store
 __pycache__/
 *.pyc

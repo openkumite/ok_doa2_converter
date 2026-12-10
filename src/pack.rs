@@ -1,0 +1,190 @@
+//! The pack OpenKumite plays Dead or Alive 2 Hardcore from (kind `"doa2"`, a game of its own: `packs/doa2/`), made
+//! from the player's disc image (anything `ok_converter_common::disc` opens, also inside a .zip / .7z):
+//!
+//! ```text
+//! manifest.json                    {"pack": "doa2", "format", "source", "fingerprint", "fighters", "stages", "warnings"}
+//! assets/models/char/<id>.glb      a costume (`zac00`, `tin01`, ...): skinned, the 23 bones of the executable's
+//!                                  skeleton; the first costume of each fighter holds its moves as animations
+//!                                  (doa2conv's `models`, docs/formats/character.md, motion.md)
+//! assets/models/stage/<name>.glb   a stage (`stage00`..): the chunks the stage's own code draws in its normal state
+//!                                  (doa2conv's `stages`, docs/formats/stage.md)
+//! ```
+//!
+//! The fingerprint (FNV-1a 64 of every file's path and bytes, by path) names the conversion.
+
+use crate::convert;
+use anyhow::{Context, Result, anyhow, bail};
+use ok_converter_common::disc::{Disc, Iso};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+pub const KIND: &str = "doa2";
+/// The pack's layout and content version (the engine asks to convert again when it is older).
+pub const FORMAT: i64 = 1;
+/// The folder of the files the game reads (its game root).
+pub const ASSETS: &str = "assets";
+/// The boot executable of the one release the converter reads (its addresses are this executable's).
+pub const BOOT: &str = "SLPS_250.26";
+
+/// The ROM_00.BIN members the pack is made from: the fighters, their motions and the stages.
+const NEEDED: [&str; 3] = ["dat/char/", "dat/stage/", "bin/"];
+
+/// The executable `SYSTEM.CNF`'s `BOOT2 = cdrom0:\SLPS_250.26;1` names; any other is refused (another release's
+/// addresses would read garbage).
+pub fn check_boot(cnf: &[u8]) -> Result<()> {
+    let text = String::from_utf8_lossy(cnf);
+    let boot = text
+        .lines()
+        .find_map(|l| l.split_once("cdrom0:\\").map(|(_, r)| r.split(';').next().unwrap_or_default().trim()));
+    match boot {
+        Some(BOOT) => Ok(()),
+        Some(other) => bail!("this disc boots {other}: not Dead or Alive 2 Hardcore (Japan, SLPS-25026)"),
+        None => bail!("SYSTEM.CNF names no boot executable: not a PlayStation 2 game disc"),
+    }
+}
+
+/// Converts `disc` into the pack folder `out` (made if missing; its `assets/` and manifest replaced).
+pub fn convert(disc: &Path, out: &Path, log: &dyn Fn(&str)) -> Result<()> {
+    let work = out.join(".work");
+    // (doa2conv's modules index the disc's data directly: a panic on a bad disc is an error)
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(disc, out, &work, log)))
+        .map_err(|p| {
+            anyhow!("the disc's data is not as expected: {}", p.downcast_ref::<String>().map_or("", |s| s.as_str()))
+        })
+        .and_then(|r| r);
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()> {
+    log(&format!("[doa2] opening {}", disc.display()));
+    let image = Disc::open_path(disc)?;
+    let mut iso = Iso::open(image.data()?)?;
+    let mut file = |name: &str| -> Result<Vec<u8>> {
+        let (lba, size) = iso.find(name).with_context(|| format!("the disc has no {name}"))?;
+        iso.read_file(lba, size)
+    };
+    check_boot(&file("SYSTEM.CNF")?)?;
+    let exe = file(BOOT)?;
+    let (rom_lba, rom_size) = iso.find("ROM_00.BIN").context("the disc has no ROM_00.BIN")?;
+    let files = crate::rom::read_directory(&exe, u64::from(rom_size))?;
+
+    // doa2conv's layout: raw/<executable>, files/<ROM_00.BIN member>
+    std::fs::create_dir_all(work.join("raw"))?;
+    std::fs::write(work.join("raw").join(BOOT), &exe)?;
+    let src = work.join("files");
+    let mut n = 0;
+    for f in files.iter().filter(|f| NEEDED.iter().any(|d| f.path.starts_with(d))) {
+        if f.path.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+            bail!("ROM_00.BIN member {:?}: not a plain relative path", f.path);
+        }
+        let dest = src.join(&f.path);
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let lba = u32::try_from(f.offset / 2048)
+            .ok()
+            .and_then(|o| rom_lba.checked_add(o))
+            .context("ROM_00.BIN member past the disc")?;
+        std::fs::write(&dest, iso.read_file(lba, f.size as u32)?)?;
+        n += 1;
+    }
+    log(&format!("[doa2] {n} of {} files of ROM_00.BIN", files.len()));
+
+    let assets = out.join(ASSETS);
+    let _ = std::fs::remove_dir_all(&assets);
+    let ctx =
+        convert::Ctx { src, out: assets.clone(), assets: Default::default(), errors: Default::default(), ogg: false };
+    log("[doa2] fighters and their motions");
+    convert::models(&ctx)?;
+    log("[doa2] stages");
+    convert::stages(&ctx)?;
+
+    let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
+    let names = |kind: &str| -> Vec<Value> {
+        let mut v: Vec<&str> = made.iter().filter(|a| a.kind == kind).map(|a| a.name.as_str()).collect();
+        v.sort_unstable();
+        v.into_iter().map(Value::from).collect()
+    };
+    let (fighters, stages) = (names("model"), names("stage"));
+    if fighters.is_empty() || stages.is_empty() {
+        bail!("the disc gave {} fighters and {} stages", fighters.len(), stages.len());
+    }
+    let warnings = ctx.errors.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
+    log(&format!("[doa2] {} fighters' costumes, {} stages; the fingerprint", fighters.len(), stages.len()));
+    let manifest = json!({
+        "pack": KIND,
+        "format": FORMAT,
+        "source": {"disc": "SLPS-25026", "image": image.image},
+        "fingerprint": format!("{:016x}", fingerprint(&assets)?),
+        "fighters": fighters,
+        "stages": stages,
+        "warnings": warnings,
+    });
+    std::fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+    Ok(())
+}
+
+/// FNV-1a 64 of every file under `dir`: its path (relative, `/`) then its bytes, in path order.
+pub fn fingerprint(dir: &Path) -> Result<u64> {
+    let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(dir)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .collect();
+    paths.sort();
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for p in paths {
+        let rel = p.strip_prefix(dir).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        for b in rel.bytes().chain(std::fs::read(&p)?) {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Ok(hash)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)] // tests: a failure stops them
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_slps_25026_boots() {
+        assert!(check_boot(b"BOOT2 = cdrom0:\\SLPS_250.26;1\nVER = 1.00\n").is_ok());
+        assert!(check_boot(b"BOOT2 = cdrom0:\\SLUS_200.01;1\n").is_err());
+        assert!(check_boot(b"").is_err());
+    }
+
+    #[test]
+    fn fingerprint_covers_paths_and_bytes() {
+        let dir = std::env::temp_dir().join(format!("ok_doa2_fp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/x"), b"1").unwrap();
+        let one = fingerprint(&dir).unwrap();
+        std::fs::write(dir.join("a/x"), b"2").unwrap();
+        let two = fingerprint(&dir).unwrap();
+        std::fs::rename(dir.join("a/x"), dir.join("a/y")).unwrap();
+        let three = fingerprint(&dir).unwrap();
+        assert!(one != two && two != three);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The real disc (T_DOA2: its image; unset: skipped): a pack with fighters and stages, each a glb.
+    #[test]
+    fn real_disc() {
+        let Ok(disc) = std::env::var("T_DOA2") else { return };
+        let out = std::env::temp_dir().join(format!("ok_doa2_pack_{}", std::process::id()));
+        convert(Path::new(&disc), &out, &|s| eprintln!("{s}")).unwrap();
+        let m: Value = serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!((m["pack"].as_str(), m["format"].as_i64()), (Some(KIND), Some(FORMAT)));
+        for (list, dir) in [("fighters", "char"), ("stages", "stage")] {
+            for id in m[list].as_array().unwrap() {
+                assert!(out.join(format!("{ASSETS}/models/{dir}/{}.glb", id.as_str().unwrap())).is_file(), "{id}");
+            }
+        }
+        assert!(!out.join(".work").exists());
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+}

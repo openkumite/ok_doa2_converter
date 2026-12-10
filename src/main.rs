@@ -1,19 +1,14 @@
-mod audio;
-mod character;
-mod convert;
-mod iso;
+#![allow(clippy::all, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+//! doa2conv: the user's converter (docs/doa2conv.md), and `pack`, OpenKumite's pack (ok_doa2_converter::pack).
+//! (Its modules are as the user wrote them: rustfmt skips them.)
+#[rustfmt::skip]
 mod game;
-mod gltf;
-mod gs;
-mod ico;
-mod motion;
-mod psp;
+#[rustfmt::skip]
 mod serve;
-mod rom;
-mod tex;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use ok_doa2_converter::{convert, iso, rom};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -26,49 +21,83 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Convert the disc image into OpenKumite's pack folder (src/pack.rs)
+    Pack { disc: PathBuf, out: PathBuf },
     /// Stream the ISO out of the game .zip into a cache file
-    Unpack { zip: PathBuf, #[arg(short, long, default_value = "work/doa2.iso")] out: PathBuf },
+    Unpack {
+        zip: PathBuf,
+        #[arg(short, long, default_value = "work/doa2.iso")]
+        out: PathBuf,
+    },
     /// List files on the ISO
     Ls { iso: PathBuf },
     /// Extract every file from the ISO into a directory
-    Extract { iso: PathBuf, #[arg(short, long, default_value = "work/raw")] out: PathBuf },
+    Extract {
+        iso: PathBuf,
+        #[arg(short, long, default_value = "work/raw")]
+        out: PathBuf,
+    },
     /// Unpack ROM_00.BIN into named files using the directory in the executable
-    Unrom { #[arg(default_value = "work/raw")] raw: PathBuf, #[arg(short, long, default_value = "work/files")] out: PathBuf },
+    Unrom {
+        #[arg(default_value = "work/raw")]
+        raw: PathBuf,
+        #[arg(short, long, default_value = "work/files")]
+        out: PathBuf,
+    },
     /// Convert unpacked files to modern formats (phases: audio,video,image,model,motion,stage)
     Convert {
-        #[arg(default_value = "work/files")] src: PathBuf,
-        #[arg(short, long, default_value = "out")] out: PathBuf,
-        #[arg(short, long, value_delimiter = ',', default_value = "audio,video,image,icon,stage,model")] phases: Vec<String>,
+        #[arg(default_value = "work/files")]
+        src: PathBuf,
+        #[arg(short, long, default_value = "out")]
+        out: PathBuf,
+        #[arg(short, long, value_delimiter = ',', default_value = "audio,video,image,icon,stage,model")]
+        phases: Vec<String>,
         /// Skip Ogg/Opus transcoding (WAV only)
-        #[arg(long)] no_ogg: bool,
+        #[arg(long)]
+        no_ogg: bool,
     },
     /// Serve the gallery (output folder) on http://127.0.0.1:<port>/
-    Serve { #[arg(default_value = "out")] dir: PathBuf, #[arg(short, long, default_value_t = 8080)] port: u16 },
+    Serve {
+        #[arg(default_value = "out")]
+        dir: PathBuf,
+        #[arg(short, long, default_value_t = 8080)]
+        port: u16,
+    },
     /// Fingerprint extracted files (extension, magic bytes) to guide format work
     Scan { dir: PathBuf },
     /// Run the game headless in the Rust EE emulator (crate ee) and write one JSON line per frame
     Game {
         /// number of frames to run
-        #[arg(long, default_value_t = 600)] frames: u32,
+        #[arg(long, default_value_t = 600)]
+        frames: u32,
         /// pad script "start@400:3,down@700,circle@760" (button@frame[:hold frames, default 2])
-        #[arg(long, default_value = "")] script: String,
+        #[arg(long, default_value = "")]
+        script: String,
         /// write the frame records (JSON lines) here
-        #[arg(long)] dump: Option<PathBuf>,
+        #[arg(long)]
+        dump: Option<PathBuf>,
         /// boot from main (default unless --load-state is given)
-        #[arg(long)] from_boot: bool,
+        #[arg(long)]
+        from_boot: bool,
         /// start from a state written by --save-state
-        #[arg(long)] load_state: Option<PathBuf>,
+        #[arg(long)]
+        load_state: Option<PathBuf>,
         /// write the machine state after the last frame
-        #[arg(long)] save_state: Option<PathBuf>,
+        #[arg(long)]
+        save_state: Option<PathBuf>,
         /// add "ram_crc" (CRC-32 of RAM) to every record
-        #[arg(long)] crc: bool,
-        #[arg(long, default_value = "work/raw/SLPS_250.26")] elf: PathBuf,
-        #[arg(long, default_value = "work/files")] files: PathBuf,
+        #[arg(long)]
+        crc: bool,
+        #[arg(long, default_value = "work/raw/SLPS_250.26")]
+        elf: PathBuf,
+        #[arg(long, default_value = "work/files")]
+        files: PathBuf,
     },
 }
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
+        Cmd::Pack { disc, out } => ok_doa2_converter::pack::convert(&disc, &out, &|s| eprintln!("{s}"))?,
         Cmd::Unpack { zip, out } => iso::unpack_zip(&zip, &out)?,
         Cmd::Ls { iso } => {
             let mut img = iso::Iso::open(&iso)?;
@@ -141,10 +170,8 @@ fn scan(dir: &PathBuf) -> Result<()> {
         let ext = p.extension().map(|s| s.to_string_lossy().to_uppercase()).unwrap_or_default();
         let mut head = [0u8; 8];
         let n = std::io::Read::read(&mut std::fs::File::open(p)?, &mut head)?;
-        let magic: String = head[..n.min(4)]
-            .iter()
-            .map(|&b| if b.is_ascii_graphic() { b as char } else { '.' })
-            .collect();
+        let magic: String =
+            head[..n.min(4)].iter().map(|&b| if b.is_ascii_graphic() { b as char } else { '.' }).collect();
         let hex: String = head[..n].iter().map(|b| format!("{b:02x}")).collect();
         let key = format!("{ext:<6} {magic:<4} {hex}");
         let ent = by_magic.entry(key).or_insert((0, 0, p.display().to_string()));

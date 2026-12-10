@@ -8,7 +8,7 @@ Everything runs locally. The gallery server only listens on 127.0.0.1.
 ## Pipeline
 
 ```sh
-cargo build --release
+cargo build --release --features cli
 B=./target/release/doa2conv
 
 $B unpack "DOA2 - Hardcore (Japan) (EnJaFrDeEsIt).zip" -o work/doa2.iso  # stream ISO out of the zip

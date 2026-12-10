@@ -2,6 +2,8 @@
 name = "ee"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+publish = false
 description = "PS2 Emotion Engine interpreter running DOA2 Hardcore (port of docs/formats/ee_emu.py + menu_ref.py)"
 
 [lib]

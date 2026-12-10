@@ -1,0 +1,51 @@
+[package]
+name = "ok_doa2_converter"
+version = "0.1.0"
+edition = "2024"
+description = "Converts your own Dead or Alive 2 Hardcore disc image (PlayStation 2, Japan SLPS-25026) into a pack of its fighters, motions and stages for OpenKumite; with doa2conv, the user's converter, its EE emulator and gallery"
+license = "MIT"
+publish = false
+
+[workspace]
+members = [".", "ee"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+# the user's converter: every asset of the disc, the game run headless in its EE emulator, the gallery (docs/doa2conv.md)
+name = "doa2conv"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+# doa2conv: its command line
+cli = ["dep:clap"]
+
+[dependencies]
+ok_converter_common = { git = "https://github.com/openkumite/ok_converter_common", branch = "main", default-features = false, features = ["disc"] }
+ee = { path = "ee" }
+anyhow = "1.0.105"
+hound = "3.5.1"
+png = "0.18.1"
+rayon = "1.12.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+walkdir = "2.5.1"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+clap = { version = "4.6.9", features = ["derive"], optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+debug = 1
+
+[profile.release.package.ee]
+codegen-units = 1

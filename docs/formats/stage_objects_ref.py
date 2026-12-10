@@ -38,7 +38,7 @@ sys.path.insert(0, HERE)
 import ee_emu                     # noqa: E402
 import stage_ref                  # noqa: E402
 
-ROOT = '/Users/user/Downloads/doa2-converter'
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 PSP = ROOT + '/work/files/dat/stage/stage%02d/stage%02d.psp'
 SCRATCH = '/private/tmp/claude-502/-Users-user-Downloads-doa2-converter/c7e61627-8053-4785-80dd-307c19a5d614/scratchpad/agentF'
 
