@@ -116,10 +116,12 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// {character, -, move u16, frames, -} records after whose frames a move may be thrown (0x5AC138, 0x2C5EA8), the
 /// {character, -, move u16} throws whose foe may be thrown back (0x5AC120, 0x2C5E28), per character a pointer to the
 /// u16 actions its throws catch in states 0xA / 0xB (0x5AC460, 0x2C5930), a throw's 8 kinds on a downed foe (0x5AE4C0,
-/// 0x2C1258), the f64 range scales of 0x2CEFF0 (0x634990, 0x634998)).
+/// 0x2C1258), the f64 range scales of 0x2CEFF0 (0x634990, 0x634998), per character a pointer to the 16-byte records
+/// of the attacks that blow the foe away (0x5AADA8, 0x2C4938: u16 action first, 0xFFFF ends), the 16-byte records of
+/// the reactions a wall near behind changes (0x5AC4E8, 0x2C4A30: u16 move first, 0xFFFF ends)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const HIT_TABLES: [(&str, [u32; 6]); 1] =
-    [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998])];
+const HIT_TABLES: [(&str, [u32; 8]); 1] =
+    [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8])];
 
 /// The camera task 0x217E30's data, per release: (executable, its first address, its end) (doa2core RE.md "Session
 /// 15": the programs 0x4335A4.., the triggers 0x43B7E8.., the shakes 0x3B8CB8; read by address).
@@ -127,7 +129,7 @@ const HIT_TABLES: [(&str, [u32; 6]); 1] =
 const CAMERA_DATA: [(&str, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x4438E0)];
 
 /// The hits' tables as JSON (`HIT_TABLES`).
-fn hit_tables(e: &Exe, t: [u32; 6]) -> Option<Value> {
+fn hit_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
     let records =
@@ -143,7 +145,20 @@ fn hit_tables(e: &Exe, t: [u32; 6]) -> Option<Value> {
             .collect::<Option<Vec<_>>>()?,
         "down_kinds": (0..8).map(|i| u16at(t[3] + 2 * i)).collect::<Option<Vec<_>>>()?,
         "range_scale": [f64at(t[4])?, f64at(t[5])?],
+        "blows": (0..CHARACTERS)
+            .map(|c| match e.u32(t[6] + 4 * c)? {
+                0 => Some(Vec::new()),
+                p => rows16(e, p),
+            })
+            .collect::<Option<Vec<_>>>()?,
+        "wall_reactions": rows16(e, t[7])?,
     }))
+}
+
+/// The 16-byte records from `a` up to the one whose first u16 is 0xFFFF (at most 256), as byte arrays.
+fn rows16(e: &Exe, a: u32) -> Option<Vec<Vec<u8>>> {
+    let row = |r: u32| (r..r + 16).map(|b| e.byte(b)).collect::<Option<Vec<u8>>>();
+    (0..256).map(|i| row(a + 16 * i)).take_while(|r| r.as_ref().is_none_or(|r| r[..2] != [0xFF, 0xFF])).collect()
 }
 
 /// The skeleton task 0x2995E8's tables, per release: (executable, per character a pointer to its 23 bone offsets
