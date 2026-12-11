@@ -52,10 +52,14 @@ const COMMON_SETS: u32 = 34;
 /// The executable's tables the set chooser 0x20CEF0 reads, per release (SLUS_200.71 addresses; doa2core RE.md "set
 /// chooser"): (executable, the "keep" action list 0x3B7FB0, its per-character pointers 0x3B80D8, the set remap pairs
 /// 0x3B8178, the free-step direction codes 0x3B8268, numpad directions 0x3B8248, actions 0x3B81E8 / turned 0x3B8200,
-/// the foe-move lists per character 0x3B52D8 (0x203408), the wake-up actions 0x3B5280 (0x2032E8)).
+/// the foe-move lists per character 0x3B52D8 (0x203408), the wake-up actions 0x3B5280 (0x2032E8)) and the facing's
+/// (0x202A28): Ryu's actions that face back (0x3B5340, 0x2030E8), per character the turn limits {s32, s32} of 0x2BEDC0
+/// (0x5A8540); the sidesteps' {u32 frames, f32} by +0x43 (3) and +0x44 (3) (0x5324C0; 0x2A1C60).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const INPUT_TABLES: [(&str, [u32; 9]); 1] =
-    [("SLUS_200.71", [0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8, 0x3B5280])];
+const INPUT_TABLES: [(&str, [u32; 12]); 1] = [(
+    "SLUS_200.71",
+    [0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8, 0x3B5280, 0x3B5340, 0x5A8540, 0x5324C0],
+)];
 const CHARACTERS: u32 = 26;
 
 /// The executable's tables the action state machines 0x2C8BB0 read, per release (SLUS_200.71; doa2core RE.md "The
@@ -102,12 +106,13 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// The skeleton task 0x2995E8's tables, per release: (executable, per character a pointer to its 23 bone offsets
 /// (0x52ED40: f32 x, y, z, 16 bytes apart; 0x299E48, 0x295A90), the head's per character (0x52FAF8, 16 bytes: a
 /// pointer to its look limits (3 records of 8 s16; 0x296308), a pointer to its eyes' limit polygon (9 points x, y s16;
-/// 0x297010), 0, f32), the look limits when [64EF60] (0x52F980)).
+/// 0x297010), 0, f32), the look limits when [64EF60] (0x52F980), the turns a motion's end takes by its kind (0x294340:
+/// 12 u16 per character by the pointers at 0x52F0C8; the thrown one's at [0x52F148])).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const SKELETON_TABLES: [(&str, [u32; 3]); 1] = [("SLUS_200.71", [0x52ED40, 0x52FAF8, 0x52F980])];
+const SKELETON_TABLES: [(&str, [u32; 5]); 1] = [("SLUS_200.71", [0x52ED40, 0x52FAF8, 0x52F980, 0x52F0C8, 0x52F148])];
 
 /// The skeleton task's tables as JSON (`SKELETON_TABLES`).
-fn skeleton_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
+fn skeleton_tables(e: &Exe, t: [u32; 5]) -> Option<Value> {
     let f = |a: u32| Some(json!(f32::from_bits(e.u32(a)?)));
     let s16s = |a: u32, n: u32| {
         (0..n)
@@ -140,7 +145,15 @@ fn skeleton_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
                 .map(Value::from)
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(json!({"offsets": offsets, "head": head, "look_limits_ef60": s16s(t[2], 8)?}))
+    let u16s = |a: u32| s16s(a, 12).map(|v| v.into_iter().map(|x| x as u16).collect::<Vec<_>>());
+    let end_turns = (0..CHARACTERS)
+        .map(|c| match e.u32(t[3] + 4 * c)? {
+            0 => Some(Value::Null),
+            p => Some(json!(u16s(p)?)),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(json!({"offsets": offsets, "head": head, "look_limits_ef60": s16s(t[2], 8)?, "end_turns": end_turns,
+        "end_turns_thrown": u16s(e.u32(t[4])?)?}))
 }
 
 /// The script interpreter's tables as JSON (`SCRIPT_TABLES`).
@@ -292,7 +305,7 @@ fn u16_list(e: &Exe, a: u32) -> Option<Vec<u16>> {
 }
 
 /// The set chooser's tables as JSON (`INPUT_TABLES`).
-fn input_tables(e: &Exe, t: [u32; 9]) -> Option<Value> {
+fn input_tables(e: &Exe, t: [u32; 12]) -> Option<Value> {
     let u16s = |a: u32, n: u32| {
         (0..n)
             .map(|i| Some(u16::from_le_bytes([e.byte(a + 2 * i)?, e.byte(a + 2 * i + 1)?])))
@@ -326,6 +339,11 @@ fn input_tables(e: &Exe, t: [u32; 9]) -> Option<Value> {
         },
         "foe_moves_by_character": by_chr(t[7])?,
         "wake_ups": u16s(t[8], 40)?,
+        "facing": {
+            "backs": u16_list(e, t[9])?,
+            "limits": (0..CHARACTERS).map(|c| Some([e.u32(t[10] + 8 * c)? as i32, e.u32(t[10] + 8 * c + 4)? as i32])).collect::<Option<Vec<_>>>()?,
+        },
+        "sidesteps": (0..9).map(|i| Some(json!([e.u32(t[11] + 8 * i)?, f32::from_bits(e.u32(t[11] + 8 * i + 4)?)]))).collect::<Option<Vec<_>>>()?,
     }))
 }
 
