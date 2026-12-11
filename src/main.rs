@@ -100,6 +100,9 @@ enum Cmd {
         /// print "peek STEP HEX.." after each frame: RAM bytes at ADDR (hex), LEN of them (default 4); repeatable
         #[arg(long)]
         peek: Vec<String>,
+        /// before step STEP write the u32 WORD at ADDR (hex): --poke STEP:ADDR=WORD; repeatable
+        #[arg(long)]
+        poke: Vec<String>,
         #[arg(long, default_value = "work/raw/SLPS_250.26")]
         elf: PathBuf,
         #[arg(long, default_value = "work/files")]
@@ -185,6 +188,7 @@ fn main() -> Result<()> {
             watch,
             trace,
             peek,
+            poke,
             elf,
             files,
         } => {
@@ -200,6 +204,7 @@ fn main() -> Result<()> {
                 watch,
                 trace,
                 peek,
+                poke,
                 elf,
                 files,
             })?

@@ -15,6 +15,7 @@ pub struct Opts {
     pub watch: Option<(u32, u32)>,
     pub trace: Option<String>,
     pub peek: Vec<String>,
+    pub poke: Vec<String>,
     pub elf: PathBuf,
     pub files: PathBuf,
 }
@@ -49,6 +50,13 @@ pub fn run(o: &Opts) -> Result<()> {
         m.buttons = ee::script_buttons(&script, m.steps);
         m.pad2 = script2.as_ref().map_or(0, |s| ee::script_buttons(s, m.steps));
         let step = m.steps;
+        for spec in &o.poke {
+            let at = spec.split_once(':').and_then(|(s, w)| Some((s.parse::<u32>().ok()?, w.split_once('=')?)));
+            let (s, (a, v)) = at.ok_or_else(|| anyhow!("--poke STEP:ADDR=WORD (hex address and word)"))?;
+            if s == step {
+                m.c.m.wr(u32::from_str_radix(a, 16)?, 4, u64::from(u32::from_str_radix(v, 16)?));
+            }
+        }
         let r = m.step().map_err(|e| anyhow!("step {}: {}", step, e))?;
         if !o.peek.is_empty() {
             let mut line = format!("peek {step}");
