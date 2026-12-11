@@ -21,10 +21,12 @@
 //!   5 bytes, `damage`.
 //! - [4]: 32-byte records per attack index (the action record's byte 4, as [2]); `attack_turns` their byte 1 for the
 //!   indexes 0..255 (the game reads on past the section's few records): 1 = an action of state 0xE turns to the
-//!   camera's way (0x2C8D70, 0x2C9700); `throw_damage` per record the bytes its u32 4 points at, to 0xFF (0x2BFEB0:
+//!   camera's way (0x2C8D70, 0x2C9700); `attack_downs` their byte 0x1C (the row of bin [5] a hit on the ground
+//!   takes, 0x2CD3C8); `throw_damage` per record the bytes its u32 4 points at, to 0xFF (0x2BFEB0:
 //!   a throw's / hold's damage by the hit count [64FAD0]; `throw_lists` / `hold_lists` the same of the bins [6] / [7]
 //!   records' u32 8, the thrown's in states 0xA / 0xB); `b3` / `b32` bin [3] / [32] as u16s (per attack 6 / 17
-//!   actions, 0x2C1060 / 0x2C11E8).
+//!   actions, 0x2C1060 / 0x2C11E8); `b5` bin [5] as u16s (per row 8 reactions of a fighter hit on the ground by
+//!   its side / way: 0x2CD3C8).
 //! - [8] `actions_b`: 16-byte records of the actions below 0x1E and from 0x25D (index action - 0x23F) that 0x2C0490
 //!   reads (byte 3 the state, 4, 0xC); the actions 0x1E..0x25C have theirs in the executable (common.json
 //!   "fight"."actions").
@@ -760,12 +762,14 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "throw_lists": recs(h[6], 0x18).map(|q| list(d.u32(q + 8)?)).collect::<Option<Vec<_>>>()?,
         "hold_lists": recs(h[7], 0x18).map(|q| list(d.u32(q + 8)?)).collect::<Option<Vec<_>>>()?,
         "attack_turns": (0..256).map(|i| d.byte(h[4] + 32 * i + 1).unwrap_or(0)).collect::<Vec<_>>(),
+        "attack_downs": (0..256).map(|i| d.byte(h[4] + 32 * i + 0x1C).unwrap_or(0)).collect::<Vec<_>>(),
         "actions_b": recs(h[8], 16).map(|p| d.get(p as usize..p as usize + 16)).collect::<Option<Vec<_>>>()?,
         "scripts": scripts(d, h[21], 1024, end(h[21]))?,
         "frames": recs(h[20], 12)
             .map(|p| (0..6).map(|i| Some(u16::from_le_bytes([d.byte(p + 2 * i)?, d.byte(p + 2 * i + 1)?]))).collect())
             .collect::<Option<Vec<Vec<u16>>>>()?,
         "b3": recs(h[3], 2).map(|p| Some(u16::from_le_bytes([d.byte(p)?, d.byte(p + 1)?]))).collect::<Option<Vec<_>>>()?,
+        "b5": recs(h[5], 2).map(|p| Some(u16::from_le_bytes([d.byte(p)?, d.byte(p + 1)?]))).collect::<Option<Vec<_>>>()?,
         "b32": recs(h[32], 2).map(|p| Some(u16::from_le_bytes([d.byte(p)?, d.byte(p + 1)?]))).collect::<Option<Vec<_>>>()?,
         "down_time": pairs(25)?,
         "down_time_thrown": pairs(26)?,
