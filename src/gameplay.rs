@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round"}: the executable's command lists (0x5AF398 in
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round", "light"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -154,6 +154,22 @@ const CAMERA_DATA: [(&str, u32, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x443
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
 const ROUND_TABLES: [(&str, [u32; 3]); 1] = [("SLUS_200.71", [0x4F18D0, 0x4F11B8, 0x4F0E38])];
 const STAGES: u32 = 0x2E;
+
+/// The fight's light tables (`LIGHT_TABLES`): per stage the 3 lights 0x30A668 copies each frame (0x30 bytes: u16 type
+/// 0 off / 1 directional / 2 point, f32 ambient rgb +4 (light 0's is the stage's), colour rgb +0x10, u32 pitch +0x1C
+/// and yaw +0x20 (0x10000 a turn), point +0x24), and per character whether 0x2D47B8 lets the camera's light play (0x5B1E30).
+const LIGHT_TABLES: [(&str, [u32; 2]); 1] = [("SLUS_200.71", [0x5CA3C0, 0x5B1E30])];
+
+/// The light tables as JSON (`LIGHT_TABLES`).
+fn light_tables(e: &Exe, t: [u32; 2]) -> Option<Value> {
+    let f = |a: u32| Some(f32::from_bits(e.u32(a)?));
+    let v3 = |a: u32| Some([f(a)?, f(a + 4)?, f(a + 8)?]);
+    let light = |r: u32| Some(json!({"type": e.u16(r)?, "ambient": v3(r + 4)?, "colour": v3(r + 0x10)?, "pitch": e.u32(r + 0x1C)?, "yaw": e.u32(r + 0x20)?, "point": v3(r + 0x24)?}));
+    Some(json!({
+        "stages": (0..STAGES).map(|s| (0..3).map(|i| light(t[0] + 0x90 * s + 0x30 * i)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
+        "chr": (0..CHARACTERS).map(|c| e.byte(t[1] + c)).collect::<Option<Vec<u8>>>()?,
+    }))
+}
 
 /// A round's start's tables as JSON (`ROUND_TABLES`).
 fn round_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
@@ -824,10 +840,15 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the round start's tables do not parse")?,
         None => Value::Null,
     };
+    let light = match LIGHT_TABLES.iter().find(|c| c.0 == boot) {
+        Some(&(_, t)) => light_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the light tables do not parse")?,
+        None => Value::Null,
+    };
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round, "light": light}),
         )?,
     )?;
     Ok(names)

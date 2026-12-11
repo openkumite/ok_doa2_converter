@@ -596,16 +596,17 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 }
             }
             let root_node = node_of[&2];
-            // geometry: one primitive per (texture, blend), skinned rigidly to the part's bone
+            // geometry: one primitive per (texture, blend, VU1 lighting: extras "doa2_light" = psp::Chunk::light),
+            // skinned rigidly to the part's bone
             use std::collections::BTreeMap;
-            let mut prims: BTreeMap<(Option<u32>, bool), gltf::Prim> = BTreeMap::new();
+            let mut prims: BTreeMap<(Option<u32>, bool, [u32; 9]), gltf::Prim> = BTreeMap::new();
             let mut tris = 0;
             let mut seen = std::collections::HashMap::new();
             for part in &model.parts {
                 let c = &part.chunk;
                 let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
                 let blend = c.blend;
-                let p = prims.entry((tex, blend)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]), extras: None });
+                let p = prims.entry((tex, blend, c.light.map(f32::to_bits))).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]), extras: Some(serde_json::json!({"doa2_light": c.light})) });
                 let base = p.pos.len() as u32;
                 let j = node_of.get(&part.bone).copied().unwrap_or(root_node) as u16;
                 for v in &c.verts {
@@ -639,7 +640,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             }
             let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
             let mut list = vec![];
-            for ((tex, blend), mut p) in prims {
+            for ((tex, blend, _), mut p) in prims {
                 let ti = tex.map(|t| *tex_ids.entry(t).or_insert_with(|| {
                     let png = pngs[t as usize].as_ref().unwrap();
                     (g.add_png(png), has_transparency(png))
