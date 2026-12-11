@@ -441,6 +441,35 @@ fn dat_chains(dat: &[u8]) -> Vec<ChainRec> {
     out
 }
 
+/// Props of `.dat` part 2 as they start: (bone, chunk, frame in the bone's). Type 0: 0x22FAE0 (SLUS_200.71) copies
+/// it, 0x22FDB0 draws it while attached (state 1, the start) at bone +1 moved by +0x20 and turned by +0x30 / +0x32 /
+/// +0x34 (X, Y, Z, 0x10000 a turn; Z first), chunk +0x36; prop type 3 (+0) it never draws. Type 4 (a held item,
+/// Tengu's fan): 0x231540 copies it, 0x2315A8 draws it (scale 1 at the start) at bone +0 moved by +0x10 and turned by
+/// +0x20 / +0x22 / +0x24, chunk +2.
+fn dat_props(dat: &[u8]) -> Vec<(usize, usize, Frame)> {
+    let mut out = vec![];
+    let Some(base) = rd32(dat, 4).map(|x| x as usize).filter(|&b| b != 0) else { return out };
+    let f = |o: usize| rdf(dat, o).unwrap_or(0.0);
+    let a = |o: usize| dat.get(o..o + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]])) as f64 * std::f64::consts::TAU / 65536.0;
+    let mut o = base;
+    while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
+        o += 8;
+        if t & 0xff == 0xff {
+            break;
+        }
+        let r = base.wrapping_add(off as usize);
+        // (bone, chunk, offset, angles) places per type
+        let (b, k, m, n) = match t & 0xff {
+            0 if r + 0x38 <= dat.len() && dat[r] != 3 => (r + 1, r + 0x36, r + 0x20, r + 0x30),
+            4 if r + 0x26 <= dat.len() => (r, r + 2, r + 0x10, r + 0x20),
+            _ => continue,
+        };
+        let at = Frame::at([f(m), f(m + 4), f(m + 8)]).then(&rot_zyx(a(n), a(n + 2), a(n + 4)));
+        out.push((dat[b] as usize, u16::from_le_bytes([dat[k], dat[k + 1]]) as usize, at));
+    }
+    out
+}
+
 // ---------------------------------------------------------------- skeleton
 /// World bind frames for the 23 bones (None where the character lacks the bone).
 pub fn bind_skeleton(t: &[V3; NBONES]) -> [Option<Frame>; NBONES] {
@@ -572,6 +601,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     // chunk -> (bone, frame relative to that bone's bind frame); first assignment wins
     enum Att {
         Bone(usize),
+        /// a prop: its bone and frame in that bone's
+        Prop(usize, Frame),
         Chain,
         Skip,
     }
@@ -616,6 +647,9 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
                 }
             }
         }
+    }
+    for (b, k, at) in dat_props(&dat) {
+        att.entry(k).or_insert(Att::Prop(b, at));
     }
     if let Some(l) = &lists {
         for (b, &c) in l[&0xFE].iter().enumerate() {
@@ -761,6 +795,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
         }
         let placed = match att.get(&c.index) {
             Some(Att::Bone(b)) => frames.get(*b).copied().flatten().map(|f| (*b, f)),
+            Some(Att::Prop(b, at)) => frames.get(*b).copied().flatten().map(|f| (*b, f.then(at))),
             _ => None,
         };
         match placed {
@@ -893,6 +928,27 @@ pub fn pose(t: &[V3; NBONES], s: &[f64; crate::motion::NUM_TRACKS], wings: bool)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dat_props_places() {
+        // part 2 at 0x10: a type 0 prop (bas01's hat: bone 1, chunk 1, raised 0.2), a type 3 one, a type 4 held item
+        let mut d = vec![0u8; 0x200];
+        d[4] = 0x10;
+        for (i, (t, off)) in [(0u8, 0x40u8), (0, 0x80), (4, 0xC0), (0xFF, 0)].iter().enumerate() {
+            d[0x10 + 8 * i] = *t;
+            d[0x14 + 8 * i] = *off;
+        }
+        d[0x50..0x52].copy_from_slice(&[1, 1]);
+        d[0x74..0x78].copy_from_slice(&0.2f32.to_le_bytes());
+        d[0x86] = 1;
+        d[0x90] = 3;
+        d[0xC6] = 2;
+        d[0xD0] = 11;
+        d[0xD2] = 40;
+        d[0xF5] = 0x40; // +0x24: Z a quarter turn
+        let p = super::dat_props(&d);
+        assert_eq!(p.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), [(1, 1), (11, 40)]);
+        assert!((p[0].2.o[1] - 0.2).abs() < 1e-6 && (p[1].2.x[1] - 1.0).abs() < 1e-6);
+    }
     /// The costumes' folders and Ryu's costume 0 materials as the game loads them (ee, the m05 boot: 0x2AE8B8 loads files
     /// 0xD2 ryu00.psp and 0x62 zac01.psp; Ryu's batch 0 in RAM after 0x2371F0: z 0.5, w 0.1, colour (153, 140.25, 102,
     /// 128.01), variant 8). EXE = SLUS_200.71.
