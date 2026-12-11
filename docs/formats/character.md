@@ -138,6 +138,16 @@ lowest vertex of the two foot chunks (bones 3 and 9) is at y = 0 (pelvis then si
 * Command list: u32 words, 0-terminated. `0xFF000000, u32 VA` = chunk lists (below);
   `0xFF010000|n, ...`, `0xFF020000, VA` (costume extras / overrides, handler 0x239080),
   `0xFF040000|n`, `0xFF05xxxx` exist; only 0xFF00 is needed for geometry **[code 0x236650]**.
+* **Costume -> files [code 0x2EF710, ee-checked]:** SLUS VA `0x4F8F08` + costume x 0xC8 + character x 8: four u16
+  ROM_00.BIN file indexes (tgs, psp, apv, dat; path records `{0, char *path}` at 0x4F2580 + 8 x index), 13 costume
+  rows; the costume index also picks the command list above. E.g. Zack 0 = zac01, 1 = zac00; Leon 0 = bay01, 1 =
+  bay00, 2 = bay03. The pack writes the folders to common.json "costumes" (per character id; null for SLPS).
+* **0xFF02 material records [code 0x2371F0, at load]:** 0x30 bytes each, ended by a 0xFF byte. +0 flags (&0xE3: 1 =
+  this batch, 2 = the chunk's batches, 3 = all batches, whose qw3 rgb equals the batch's before the record; &4/&8/&0x10:
+  take the values from 0x4665A0 / 0x4665D0 / 0x466600), +1 chunk, +2 s16 batch. Values (0x237628, 0x237750): +0x2C
+  the batch mode (Q+0x24; -2 kept), +0x1C variant (qw3 w), +4 qw0 w, +8 qw2 w, +0xC..0x14 qw2 rgb, +0x18 qw0 z,
+  +0x20..0x28 qw3 rgb (0..1, x 255), in order until one is out of range. The converter applies them (character.rs
+  `materials`): Ryu's black and Helena's red come from them.
 * The 0xFF00 data is a byte stream, `0xFF` terminated. A marker byte selects the list that the
   following bytes go to (list starts as 0xFE) **[code 0x2369C8, jump table VA 0x637FF0]**:
 
@@ -447,13 +457,14 @@ The renderer's MPG packet (SLUS file 0x1B2B50, VA 0x3B18F0 .vutext) lights every
 Init L262 loads VU 4..7 with the 3 lights' directions in model space (0x533030), 16..19 with their colours and the
 ambient (0x533070..0x5330A0), 25 with the eye way normalize(eye - target) (0x5330B0). Per batch the UNPACK buffer holds
 qw0 = (nstrip, qwc, highlight scale z, light scale w), qw2 = colour scale rgba (128 = 1), qw3 = highlight colour rgb
-(w: program variant 4 / 6, both power 1); constant within a batch (11588 batches checked). Per light i, toward it L:
+(w: program variant 4 / 6 power 1, and from the material records 8 / 10 / 12 power 2 / 4 / 8, jump L043); constant
+within a batch (11588 batches checked). Per light i, toward it L:
 
-    d_i = max(0, n.L x w),  s_i = max(0, (2(n.L)n - L).E) x z
+    d_i = max(0, n.L x w),  s_i = max(0, (2(n.L)n - L).E)^power x z
     colour = qw2.rgb (A + sum C_i d_i) + qw3.rgb sum C_i s_i   (128 = 1, at most 255), alpha = qw2.w
 
 The GS then modulates the texel by it. The pack keeps one glTF primitive per (texture, blend, these 9 values) with
-extras `doa2_light` = [z, w, qw2 r, g, b, a, qw3 r, g, b]. The lights themselves: common.json "light" (gameplay.rs:
+extras `doa2_light` = [z, w, qw2 r, g, b, a, qw3 r, g, b] (fighters: and the variant, after the material records). The lights themselves: common.json "light" (gameplay.rs:
 the stage table 0x5CA3C0 + 0x90 stage, 3 x 0x30 records; per character 0x5B1E30), turned per frame by 0x2D3308
 (OpenKumite's kumite_doa2::light).
 

@@ -24,6 +24,12 @@ pub const RELEASES: [(&str, &str, u32, u32, u32); 2] = [
     ("SLUS_200.71", "SLUS-20071", 0x52ED40, 0x4663E0, 0x3B5280),
 ];
 
+/// Per release the costumes' files 0x2EF710 loads (u16 [table + costume * 0xC8 + character * 8 + 2]: the psp's index
+/// in the ROM_00.BIN path records, {0, char *path} each) and those records; SLPS_250.26's are not looked for.
+const COSTUME_FILES: [(&str, u32, u32); 1] = [("SLUS_200.71", 0x4F8F08, 0x4F2580)];
+/// The costume rows of that table.
+pub const COSTUMES: usize = 13;
+
 /// The release's executable in `dir` (doa2conv's `raw/`).
 pub fn exe_in(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     RELEASES.iter().map(|r| dir.join(r.0)).find(|p| p.is_file())
@@ -129,7 +135,10 @@ impl Exe {
     pub fn load(path: &std::path::Path) -> Result<Self> {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let release = *RELEASES.iter().find(|r| r.0 == name).context("not a known release's executable")?;
-        let d = std::fs::read(path)?;
+        Self::from_bytes(release, std::fs::read(path)?)
+    }
+    /// `release` (one of [`RELEASES`]) from its executable's bytes.
+    pub fn from_bytes(release: (&'static str, &'static str, u32, u32, u32), d: Vec<u8>) -> Result<Self> {
         if d.get(0..4) != Some(b"\x7fELF") {
             bail!("not an ELF");
         }
@@ -157,6 +166,57 @@ impl Exe {
             *v = [self.f32(a)?, self.f32(a + 4)?, self.f32(a + 8)?];
         }
         Some(t)
+    }
+    /// The folder (`zac01`) of character `ch`'s costume `c` (0x2EF710's table; none for SLPS_250.26).
+    pub fn costume_folder(&self, ch: usize, c: usize) -> Option<String> {
+        let &(_, table, paths) = COSTUME_FILES.iter().find(|t| t.0 == self.release.0)?;
+        let o = self.off(table + (c * 0xC8 + ch * 8 + 2) as u32)?;
+        let psp = u16::from_le_bytes(self.d.get(o..o + 2)?.try_into().ok()?);
+        let o = self.off(self.u32(paths + 8 * u32::from(psp) + 4)?)?;
+        let path = self.d.get(o..)?.split(|&b| b == 0).next()?;
+        let path = std::str::from_utf8(path).ok()?;
+        Some(path.rsplit('/').nth(1)?.to_string())
+    }
+    /// The first costume of character `ch` drawn from folder `cid` (its costume script's slot).
+    pub fn costume_of(&self, ch: usize, cid: &str) -> Option<usize> {
+        (0..COSTUMES).find(|&c| self.costume_folder(ch, c).as_deref() == Some(cid))
+    }
+    /// The material records of character `ch`'s costume `c` (its script 0x4663E0[ch][c]'s 0xFF02 lists, 0x30 bytes
+    /// each, 0xFF ending), each with the record 0x2371F0 takes its values from (flags 4 / 8 / 0x10: 0x4665A0 /
+    /// 0x4665D0 / 0x466600, in SLUS_200.71).
+    pub fn materials(&self, ch: usize, c: usize) -> Vec<([u8; 0x30], [u8; 0x30])> {
+        let rec = |va: u32| -> Option<[u8; 0x30]> {
+            let o = self.off(va)?;
+            self.d.get(o..o + 0x30)?.try_into().ok()
+        };
+        let mut out = Vec::new();
+        let Some(mut p) = self.u32(self.release.3 + 4 * ch as u32).and_then(|pc| self.u32(pc + 4 * c as u32)) else { return out };
+        while let Some(w) = self.u32(p).filter(|&w| w != 0) {
+            // (0x234A78's ops: 0xFF00, 0xFF01|0, 0xFF04|2, 0xFF05 take a word more)
+            match w >> 16 {
+                0xFF00 | 0xFF05 => p += 8,
+                0xFF01 if w & 0xFFFF == 0 => p += 8,
+                0xFF04 if w & 0xFFFF == 2 => p += 8,
+                0xFF02 => {
+                    let mut r = self.u32(p + 4).unwrap_or(0);
+                    while let Some(own) = rec(r).filter(|o| o[0] != 0xFF) {
+                        let from = match own[0] & 0x1C {
+                            0 => Some(own),
+                            f if self.release.0 == "SLUS_200.71" => rec([0x4665A0, 0x4665D0, 0x466600][f.trailing_zeros() as usize - 2]),
+                            _ => None,
+                        };
+                        out.extend(from.map(|f| (own, f)));
+                        r += 0x30;
+                    }
+                    p += 8;
+                }
+                _ => p += 4,
+            }
+            if out.len() > 4096 {
+                break;
+            }
+        }
+        out
     }
     /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
     pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
@@ -440,12 +500,58 @@ pub struct Model {
     pub chains: Vec<(usize, serde_json::Value)>,
 }
 
+/// 0x2371F0 at the costume's load: each material record (`own`, its values `from`) sets the VU1 lighting of batch
+/// (+1 chunk, +2 batch) alone (kind 1), of the chunk's batches (2) or the model's (3) whose highlight colour (qw3 rgb) is
+/// that batch's (before the record), as 0x237628 / 0x237750 do: +0x2C the batch's flags Q+0x24 (0, 2, 4, 6; -2 kept);
+/// then +0x1C the variant (4..12 even, else nothing), +4 the lights' scale, +8 the alpha, +0xC.. the colour scale, +0x18
+/// the highlight's scale, +0x20.. the highlight's colour (0..1 x 255), each in that order until one is out of range.
+/// shortcut: a reference batch without triangles (psp::parse drops it) matches nothing; +0x2D (Q+0x28's byte, 0 in every
+/// record) is not kept.
+fn materials(chunks: &mut [psp::Chunk], recs: &[([u8; 0x30], [u8; 0x30])]) {
+    let f = |r: &[u8; 0x30], o: usize| f32::from_le_bytes([r[o], r[o + 1], r[o + 2], r[o + 3]]);
+    for (own, from) in recs {
+        let kind = own[0] & 0xE3;
+        let (chunk, batch) = (own[1] as i8, i16::from_le_bytes([own[2], own[3]]));
+        if own[0] == 0xFE || chunk < 0 || batch < 0 || !(1..=3).contains(&kind) {
+            continue;
+        }
+        let at = |c: &psp::Chunk| c.index == chunk as usize && c.sub == batch as usize;
+        let Some(key) = chunks.iter().find(|c| at(c)).map(|c| [c.light[6], c.light[7], c.light[8]]) else { continue };
+        for c in chunks.iter_mut() {
+            let same = [c.light[6], c.light[7], c.light[8]] == key;
+            if !(at(c) || kind == 2 && c.index == chunk as usize && same || kind == 3 && same) {
+                continue;
+            }
+            let mode = from[0x2C] as i8;
+            if matches!(mode, 0 | 2 | 4 | 6) {
+                c.mode = mode as u32;
+            }
+            let variant = i32::from_le_bytes([from[0x1C], from[0x1D], from[0x1E], from[0x1F]]);
+            if !matches!(variant, 4 | 6 | 8 | 10 | 12) {
+                continue;
+            }
+            c.variant = variant as f32;
+            // (record offset, light index, x 255)
+            for (o, i, byte) in [(4, 1, false), (8, 5, true), (0xC, 2, true), (0x10, 3, true), (0x14, 4, true), (0x18, 0, false), (0x20, 6, true), (0x24, 7, true), (0x28, 8, true)] {
+                let v = f(from, o);
+                if !(0.0 <= v && (!byte || v <= 1.0)) {
+                    break;
+                }
+                c.light[i] = if byte { v * 255.0 } else { v };
+            }
+        }
+    }
+}
+
 pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let cid = cdir.file_name().context("dir")?.to_string_lossy().to_string();
     let prefix = &cid[..3.min(cid.len())];
     let ch = char_index(prefix).context("unknown character prefix")?;
     let pspd = std::fs::read(cdir.join(format!("{cid}.psp")))?;
-    let p = psp::parse(&pspd)?;
+    let mut p = psp::parse(&pspd)?;
+    if let Some(c) = exe.costume_of(ch, &cid) {
+        materials(&mut p.chunks, &exe.materials(ch, c));
+    }
     let dat = std::fs::read(cdir.join(format!("{cid}.dat"))).unwrap_or_default();
     let t = exe.skeleton_offsets(ch).context("skeleton table")?;
     let mut frames = bind_skeleton(&t);
@@ -787,6 +893,24 @@ pub fn pose(t: &[V3; NBONES], s: &[f64; crate::motion::NUM_TRACKS], wings: bool)
 
 #[cfg(test)]
 mod tests {
+    /// The costumes' folders and Ryu's costume 0 materials as the game loads them (ee, the m05 boot: 0x2AE8B8 loads files
+    /// 0xD2 ryu00.psp and 0x62 zac01.psp; Ryu's batch 0 in RAM after 0x2371F0: z 0.5, w 0.1, colour (153, 140.25, 102,
+    /// 128.01), variant 8). EXE = SLUS_200.71.
+    #[test]
+    fn costumes_are_the_games() {
+        let Ok(exe) = std::env::var("EXE") else { return };
+        let exe = super::Exe::load(std::path::Path::new(&exe)).unwrap();
+        let folders = |ch| (0..5).map(|c| exe.costume_folder(ch, c).unwrap()).collect::<Vec<_>>();
+        assert_eq!(folders(0), ["zac01", "zac00", "zac02", "zac03", "zac04"]);
+        assert_eq!(folders(8), ["bay01", "bay00", "bay03", "bay04", "bay05"]);
+        assert_eq!(exe.costume_of(4, "ryu00"), Some(0));
+        let mut c = vec![crate::psp::Chunk { light: [0.0, 1.0, 128.0, 128.0, 128.0, 128.0, 51.0, 51.0, 51.0], variant: 4.0, ..Default::default() }];
+        super::materials(&mut c, &exe.materials(4, 0));
+        let want = [0.5, 0.1, 153.0, 140.25, 102.0, 128.01, 153.25, 127.5, 127.24];
+        assert!(c[0].light.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{:?}", c[0].light);
+        assert_eq!(c[0].variant, 8.0);
+    }
+
     /// Prints posed frames for cross-checking against docs/formats/pose_ref.py (MOT_FILE + EXE).
     #[test]
     fn pose_crosscheck() {
