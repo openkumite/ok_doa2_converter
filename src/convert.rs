@@ -807,6 +807,18 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             if let Some(face) = face {
                 std::fs::write(dir.join(format!("{id}.face.json")), serde_json::to_vec(&face)?)?;
             }
+            // the cloths kumite_doa2 moves: each point's vertices as the glb's (their .psp places)
+            let cloths: Vec<serde_json::Value> = model
+                .cloths
+                .iter()
+                .map(|c| {
+                    let mut j = c.json.clone();
+                    let at = |o: &u32| at_src.get(o).cloned().unwrap_or_default();
+                    j["verts"] = serde_json::json!(c.verts.iter().map(|row| row.iter().map(|v| v.iter().flat_map(at).collect::<Vec<_>>()).collect::<Vec<_>>()).collect::<Vec<_>>());
+                    j
+                })
+                .collect();
+            std::fs::write(dir.join(format!("{id}.cloth.json")), serde_json::to_vec(&cloths)?)?;
             let thumb = ctx.out.join(format!("images/char/{id}/{id}/{id}_000.png"));
             let mut meta = serde_json::json!({"triangles": tris, "parts": model.parts.len(), "bones": present.len(),
                 "height": (model.height * 100.0).round() / 100.0, "omitted_batches": model.skipped, "animations": n_anim});
