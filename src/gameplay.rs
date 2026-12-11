@@ -122,11 +122,17 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// the reactions a wall near behind changes (0x5AC4E8, 0x2C4A30: u16 move first, 0xFFFF ends), the slides a hit
 /// pushes its victim back with (0x532640: 100 records {f32 speed, f32 slowing, f32 reach, s32 turn}; 0x29D740 keeps
 /// a record's address), per character a pointer to the walks' (actions 0x15..0x1C) 2 x 5 {s32 way, f32 speed} near /
-/// far (0x532D70, 0x2A0A90)).
+/// far (0x532D70, 0x2A0A90), the launches' (0x29E860): 145 12-byte records {s32 pitch, f32 speed, u8 kind} by a
+/// falling hit's byte 0xC (0x531C70), 5 kinds {f32 fall, fall past the top, slowing, slowing on} (0x532340), 3 x
+/// 12 {s32 pitch, f32 speed} by an attack's byte 0x21 and the victim's +0x45 (pointers at 0x5324B0), per character
+/// the speed (0x532528) and the lowest height (0x532590; x the f32 at 0x64B4B4)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const HIT_TABLES: [(&str, [u32; 10]); 1] = [(
+const HIT_TABLES: [(&str, [u32; 16]); 1] = [(
     "SLUS_200.71",
-    [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8, 0x532640, 0x532D70],
+    [
+        0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8, 0x532640, 0x532D70, 0x531C70,
+        0x532340, 0x5324B0, 0x532528, 0x532590, 0x64B4B4,
+    ],
 )];
 
 /// The camera task 0x217E30's data, per release: (executable, its first address, its end) (doa2core RE.md "Session
@@ -135,11 +141,12 @@ const HIT_TABLES: [(&str, [u32; 10]); 1] = [(
 const CAMERA_DATA: [(&str, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x4438E0)];
 
 /// The hits' tables as JSON (`HIT_TABLES`).
-fn hit_tables(e: &Exe, t: [u32; 10]) -> Option<Value> {
+fn hit_tables(e: &Exe, t: [u32; 16]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
     let records =
         |a: u32, size: u32| (0..256).map(move |i| a + size * i).take_while(move |&r| u16at(r + 2) != Some(0xFFFF));
+    let f = |a: u32| Some(f32::from_bits(e.u32(a)?));
     Some(json!({
         "late": records(t[0], 6).map(|r| Some(json!([e.byte(r)?, u16at(r + 2)?, e.byte(r + 4)?]))).collect::<Option<Vec<_>>>()?,
         "throws": records(t[1], 4).map(|r| Some(json!([e.byte(r)?, u16at(r + 2)?]))).collect::<Option<Vec<_>>>()?,
@@ -173,6 +180,16 @@ fn hit_tables(e: &Exe, t: [u32; 10]) -> Option<Value> {
                 p => (0..10).map(|i| Some(json!([e.u32(p + 8 * i)? as i32, f32::from_bits(e.u32(p + 8 * i + 4)?)]))).collect(),
             })
             .collect::<Option<Vec<_>>>()?,
+        "launches": {
+            "falls": (0..145).map(|i| { let r = t[10] + 12 * i; Some(json!([e.u32(r)? as i32, f(r + 4)?, e.byte(r + 8)?])) }).collect::<Option<Vec<_>>>()?,
+            "kinds": (0..5).map(|i| (0..4).map(|k| f(t[11] + 16 * i + 4 * k)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
+            "turns": (0..3)
+                .map(|i| { let p = e.u32(t[12] + 4 * i)?; (0..12).map(|k| Some(json!([e.u32(p + 8 * k)? as i32, f(p + 8 * k + 4)?]))).collect::<Option<Vec<_>>>() })
+                .collect::<Option<Vec<_>>>()?,
+            "speeds": (0..CHARACTERS).map(|c| f(t[13] + 4 * c)).collect::<Option<Vec<_>>>()?,
+            "heights": (0..CHARACTERS).map(|c| f(t[14] + 4 * c)).collect::<Option<Vec<_>>>()?,
+            "height_scale": f(t[15])?,
+        },
     }))
 }
 
@@ -708,7 +725,10 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
     let camera = match CAMERA_DATA.iter().find(|c| c.0 == boot) {
         Some(&(_, a, b)) => {
             let e = Exe::new(exe).context("the executable is not an ELF")?;
-            let data: Vec<u8> = (a..b).map(|p| e.byte(p)).collect::<Option<_>>().context("the camera's data is not in the executable")?;
+            let data: Vec<u8> = (a..b)
+                .map(|p| e.byte(p))
+                .collect::<Option<_>>()
+                .context("the camera's data is not in the executable")?;
             std::fs::write(dir.join("camera.bin"), data)?;
             json!({"base": a, "file": "camera.bin"})
         }
