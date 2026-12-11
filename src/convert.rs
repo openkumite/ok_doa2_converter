@@ -516,7 +516,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             let mut g = gltf::Gltf::default();
             // skeleton nodes
             let present: Vec<usize> = (0..NBONES).filter(|&b| model.frames[b].is_some()).collect();
-            let node_of: std::collections::HashMap<usize, usize> = present.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+            let mut node_of: std::collections::HashMap<usize, usize> = present.iter().enumerate().map(|(i, &b)| (b, i)).collect();
             let local = |frames: &[Option<Frame>; NBONES], b: usize| -> Frame {
                 let w = frames[b].unwrap();
                 match chr::PARENT[b].and_then(|p| frames[p]) {
@@ -535,6 +535,17 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                     g.nodes[node_of[&b]]["children"] = serde_json::json!(kids);
                 }
             }
+            // the chains' node joints (kumite_doa2::chains moves them), children of their bones
+            for (j, (b, f)) in model.chain_frames.iter().enumerate() {
+                let l = model.frames[*b].map(|w| w.inv().then(f)).unwrap_or(*f);
+                let n = g.add_node(serde_json::json!({"name": format!("chain_{j}"), "translation": l.o.map(|x| x as f32), "rotation": l.quat().map(|x| x as f32)}));
+                node_of.insert(NBONES + j, n);
+                if let Some(&bn) = node_of.get(b) {
+                    let mut kids = g.nodes[bn]["children"].as_array().cloned().unwrap_or_default();
+                    kids.push(serde_json::json!(n));
+                    g.nodes[bn]["children"] = serde_json::json!(kids);
+                }
+            }
             let root_node = node_of[&2];
             // geometry: one primitive per (texture, blend), skinned rigidly to the part's bone
             use std::collections::BTreeMap;
@@ -551,6 +562,15 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 for v in &c.verts {
                     let w = part.frame.apply(v.pos.map(|x| x as f64));
                     let n = part.frame.rot(v.nrm.map(|x| x as f64));
+                    // a vertex a chain moves: at its node, all on that node's joint
+                    if let Some((jn, f)) = part.deform.get(&v.src).and_then(|&(jj, at)| Some((node_of.get(&jj)?, model.chain_frames.get(jj - NBONES)?.1.apply(at)))) {
+                        p.pos.push(f.map(|x| x as f32));
+                        p.nrm.push(n.map(|x| x as f32));
+                        p.uv.push(v.uv);
+                        p.joints.as_mut().unwrap().push([*jn as u16, 0, 0, 0]);
+                        p.weights.as_mut().unwrap().push([1.0, 0.0, 0.0, 0.0]);
+                        continue;
+                    }
                     p.pos.push(w.map(|x| x as f32));
                     p.nrm.push(n.map(|x| x as f32));
                     p.uv.push(v.uv);
@@ -580,8 +600,9 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 list.push(p);
             }
             let mesh = g.add_mesh(&id, list);
-            let ibm: Vec<[f32; 16]> = present.iter().map(|&b| model.frames[b].unwrap().inv().mat4_colmajor()).collect();
-            let skin = g.add_skin((0..present.len()).collect(), &ibm, root_node);
+            let mut ibm: Vec<[f32; 16]> = present.iter().map(|&b| model.frames[b].unwrap().inv().mat4_colmajor()).collect();
+            ibm.extend(model.chain_frames.iter().map(|(_, f)| f.inv().mat4_colmajor()));
+            let skin = g.add_skin((0..present.len() + model.chain_frames.len()).collect(), &ibm, root_node);
             let mesh_node = g.add_node(serde_json::json!({"name": format!("{id}_mesh"), "mesh": mesh, "skin": skin}));
             g.add_root(root_node);
             g.add_root(mesh_node);
@@ -645,6 +666,13 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             std::fs::create_dir_all(&dir)?;
             let out = dir.join(format!("{id}.glb"));
             std::fs::write(&out, g.to_glb())?;
+            // the chains kumite_doa2 moves: each with the glb node of its first node joint (the nodes' follow)
+            let chains: Vec<serde_json::Value> = model.chains.iter().filter_map(|(j, c)| {
+                let mut c = c.clone();
+                c["joint"] = serde_json::json!(node_of.get(&(NBONES + j))?);
+                Some(c)
+            }).collect();
+            std::fs::write(dir.join(format!("{id}.chains.json")), serde_json::to_vec(&chains)?)?;
             let thumb = ctx.out.join(format!("images/char/{id}/{id}/{id}_000.png"));
             let mut meta = serde_json::json!({"triangles": tris, "parts": model.parts.len(), "bones": present.len(),
                 "height": (model.height * 100.0).round() / 100.0, "omitted_batches": model.skipped, "animations": n_anim});

@@ -272,42 +272,111 @@ fn dat_joints(dat: &[u8]) -> Vec<Joint> {
     out
 }
 
-/// Physics chains of type 1: (bone, node, attach point, segment length, chunk).
-fn dat_physics(dat: &[u8]) -> Vec<(usize, usize, V3, f64, usize)> {
+/// A type 1 record of `.dat` part 2: a chain of `nodes` segments hanging from `bone`, which the game's 0x22BB40
+/// (SLUS_200.71) copies into the player's chain state, 0x22BCD0 / 0x22BF00 move and 0x22CC38 / 0x22D0C0 draw
+/// (docs/formats/character.md 5.3). `json`: its fields as kumite_doa2::chains reads them.
+pub struct ChainRec {
+    pub bone: usize,
+    pub nodes: usize,
+    pub seg: f64,
+    pub attach: V3,
+    /// +0x58: a chunk per node (0x7FFF none), or (first word 0xFFFF / 0xFFFE) one chunk the nodes move: then
+    /// `verts` per node its vertices (+0x5C, in the node's frame) with their places in the chunk (+0x60), and `copies`
+    /// (+0x64: a vertex's place, the place it copies)
+    pub draw: Vec<u16>,
+    pub verts: Vec<Vec<([f64; 3], Vec<u32>)>>,
+    pub copies: Vec<(u32, u32)>,
+    pub json: serde_json::Value,
+}
+
+impl ChainRec {
+    pub fn deform(&self) -> bool {
+        matches!(self.draw.first(), Some(0xFFFE | 0xFFFF))
+    }
+}
+
+/// The type 1 records of `.dat` part 2 (the entries' offsets and the records' pointers are from part 2's start; the
+/// type 0xFE records after one are other places of it, not chains of their own).
+fn dat_chains(dat: &[u8]) -> Vec<ChainRec> {
     let mut out = vec![];
     let Some(base) = rd32(dat, 4).map(|x| x as usize) else { return out };
     if base == 0 {
         return out;
     }
+    let f = |o: usize| rdf(dat, o).unwrap_or(0.0);
+    let ptr = |r: usize, o: usize| rd32(dat, r + o).filter(|&p| p != 0).map(|p| base + p as usize);
     let mut o = base;
     while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
         o += 8;
-        let typ = t & 0xff;
-        if typ == 0xff {
+        if t & 0xff == 0xff {
             break;
         }
-        let r = base + off as usize;
-        if r + 0x70 > dat.len() || typ != 1 {
+        let r = base.wrapping_add(off as usize);
+        if t & 0xff != 1 || r + 0x74 > dat.len() {
             continue;
         }
         let (nodes, bone) = (dat[r] as usize, dat[r + 1] as usize);
-        let seg = rdf(dat, r + 4).unwrap_or(0.0);
-        let attach = [rdf(dat, r + 0x20).unwrap_or(0.0), rdf(dat, r + 0x24).unwrap_or(0.0), rdf(dat, r + 0x28).unwrap_or(0.0)];
-        let lp = rd32(dat, r + 0x58).unwrap_or(0) as usize;
-        if lp == 0 {
-            continue;
-        }
-        for i in 0..nodes {
-            let q = base + lp + 2 * i;
-            let Some(b) = dat.get(q..q + 2) else { break };
-            let v = u16::from_le_bytes([b[0], b[1]]);
-            if v == 0 {
+        let mut shapes = vec![];
+        let mut q = ptr(r, 0x54).unwrap_or(dat.len());
+        while let (Some(&b), Some(&k)) = (dat.get(q), dat.get(q + 1)) {
+            if k == 0xff || q + 0x1c > dat.len() {
                 break;
             }
-            if v != 0xffff {
-                out.push((bone, i, attach, seg, v as usize));
+            shapes.push(serde_json::json!({"bone": b, "kind": k, "p": (0..6).map(|i| f(q + 4 + 4 * i)).collect::<Vec<_>>()}));
+            q += 0x1c;
+        }
+        let draw: Vec<u16> = match ptr(r, 0x58) {
+            Some(d) => (0..nodes).map_while(|i| dat.get(d + 2 * i..d + 2 * i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]))).collect(),
+            None => vec![],
+        };
+        // 0x22D0C0's walk: per node its vertices until x = 999 (a lone 999: none); per vertex its places (bit 0: one
+        // more follows), 0xFFFFFFFF none
+        let mut verts = vec![];
+        if let (Some(mut s1), Some(mut s3)) = (ptr(r, 0x5c), ptr(r, 0x60)) {
+            for _ in 0..nodes {
+                let mut group = vec![];
+                if f(s1) != 999.0 {
+                    loop {
+                        let Some(mut a) = rd32(dat, s3) else { break };
+                        s3 += 4;
+                        if a != 0xffff_ffff {
+                            let mut at = vec![];
+                            while a & 1 == 1 {
+                                at.push(a & !1);
+                                let Some(n) = rd32(dat, s3) else { break };
+                                (a, s3) = (n, s3 + 4);
+                            }
+                            at.push(a);
+                            group.push(([f(s1), f(s1 + 4), f(s1 + 8)], at));
+                        }
+                        s1 += 16;
+                        if s1 + 4 > dat.len() || f(s1) == 999.0 {
+                            break;
+                        }
+                    }
+                }
+                s1 += 16;
+                verts.push(group);
             }
         }
+        let mut copies = vec![];
+        if let Some(mut c) = ptr(r, 0x64) {
+            while let (Some(dst), Some(src)) = (rd32(dat, c), rd32(dat, c + 4)) {
+                if dst == 0xffff_ffff {
+                    break;
+                }
+                copies.push((dst, src));
+                c += 12;
+            }
+        }
+        let v3 = |o: usize| [f(o), f(o + 4), f(o + 8)];
+        let json = serde_json::json!({
+            "nodes": nodes, "bone": bone, "mode": dat[r + 3], "seg": f(r + 4), "gravity": f(r + 8), "inertia": f(r + 0xc),
+            "damping": f(r + 0x10), "attach": v3(r + 0x20), "pull": v3(r + 0x30), "decay": f(r + 0x40),
+            "stiffness": f(r + 0x44), "wind": f(r + 0x48), "cap": f(r + 0x4c), "shapes": shapes,
+            "deform": matches!(draw.first(), Some(0xFFFE | 0xFFFF)), "anchored": draw.first() == Some(&0xFFFF),
+        });
+        out.push(ChainRec { bone, nodes, seg: f(r + 4), attach: v3(r + 0x20), draw, verts, copies, json });
     }
     out
 }
@@ -354,6 +423,8 @@ pub struct Part {
     pub frame: Frame,
     /// seam vertices (by .psp file offset) blending toward a second bone: (bone, weight)
     pub skin: HashMap<u32, (usize, f32)>,
+    /// a chain's moved vertices (by .psp file offset): (joint, place in that node's frame)
+    pub deform: HashMap<u32, (usize, V3)>,
 }
 
 pub struct Model {
@@ -363,6 +434,10 @@ pub struct Model {
     pub height: f64,
     /// skeleton offsets (input of the pose builder)
     pub offsets: [V3; NBONES],
+    /// the chains' node joints (numbered from NBONES in `Part::bone`): (bone, bind frame)
+    pub chain_frames: Vec<(usize, Frame)>,
+    /// per chain its first node's joint (an index in `chain_frames`) and its fields (`ChainRec::json`)
+    pub chains: Vec<(usize, serde_json::Value)>,
 }
 
 pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
@@ -391,7 +466,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     // chunk -> (bone, frame relative to that bone's bind frame); first assignment wins
     enum Att {
         Bone(usize),
-        Phys(usize, usize, V3, f64),
+        Chain,
         Skip,
     }
     let mut att: HashMap<usize, Att> = HashMap::new();
@@ -448,8 +523,26 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     for j in &joints {
         att.entry(j.chunk).or_insert(Att::Bone(j.b1));
     }
-    for (bone, node, attach, seg, c) in dat_physics(&dat) {
-        att.entry(c).or_insert(Att::Phys(bone, node, attach, seg));
+    // chains: per chunk the joints it is drawn at (a chunk per node) or the one chain moving its vertices
+    let recs: Vec<ChainRec> = dat_chains(&dat).into_iter().filter(|c| frames.get(c.bone).copied().flatten().is_some()).collect();
+    let mut chain_parts: HashMap<usize, Vec<(usize, Option<usize>)>> = HashMap::new();
+    let mut first = vec![];
+    let mut nj = 0;
+    for (i, c) in recs.iter().enumerate() {
+        first.push(nj);
+        if c.deform() {
+            if let Some(&k) = c.draw.get(1) {
+                chain_parts.entry((k & 0x7fff) as usize).or_default().push((nj, Some(i)));
+            }
+        } else {
+            for (n, &k) in c.draw.iter().enumerate().filter(|x| x.1 & 0x7fff != 0x7fff) {
+                chain_parts.entry((k & 0x7fff) as usize).or_default().push((nj + n, None));
+            }
+        }
+        nj += c.nodes;
+    }
+    for &k in chain_parts.keys() {
+        att.insert(k, Att::Chain);
     }
     // A chunk that contains every fully-weighted seam vertex of a joint (in the joint's second
     // bone's space) is that bone's own rigid part. The costume list only covers bones 0..14,
@@ -507,16 +600,61 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
         f.o[1] += lift;
     }
 
+    // a chain node's bind frame: the bone's, moved to the attach point and down the chain hanging straight in the
+    // bone's space (0x22CC38 draws node n's chunk n segments down, 0x22D0C0 places node n's vertices at its end)
+    let mut chain_frames = vec![];
+    let mut chains = vec![];
+    for (c, &j) in recs.iter().zip(&first) {
+        let Some(bf) = frames[c.bone] else { continue };
+        for n in 0..c.nodes {
+            let down = (n + usize::from(c.deform())) as f64 * c.seg;
+            chain_frames.push((c.bone, bf.then(&Frame::at(sub(c.attach, [0.0, down, 0.0])))));
+        }
+        chains.push((j, c.json.clone()));
+    }
+
     let mut parts = vec![];
     let mut skipped = 0;
     let mut top = 0.0f64;
     for c in p.chunks {
+        if let Some(on) = chain_parts.get(&c.index) {
+            for &(j, rec) in on {
+                let part = match rec.and_then(|i| recs.get(i)) {
+                    // the moved chunk: its vertices at their nodes, the rest where the chain's bone draws it (at the
+                    // attach point, 0xFFFF)
+                    Some(r) => {
+                        let Some(bf) = frames[r.bone] else { continue };
+                        let base = p.offs.get(c.index).copied().unwrap_or(0) as u32;
+                        let mut deform = HashMap::new();
+                        for (n, group) in r.verts.iter().enumerate() {
+                            for (at, places) in group {
+                                for &o in places {
+                                    deform.insert(base + o, (NBONES + j + n, *at));
+                                }
+                            }
+                        }
+                        for &(dst, src) in &r.copies {
+                            if let Some(&v) = deform.get(&(base + src)) {
+                                deform.insert(base + dst, v);
+                            }
+                        }
+                        let at = if r.draw.first() == Some(&0xFFFF) { r.attach } else { [0.0; 3] };
+                        Part { chunk: c.clone(), bone: r.bone, frame: bf.then(&Frame::at(at)), skin: HashMap::new(), deform }
+                    }
+                    None => match chain_frames.get(j) {
+                        Some(&(_, f)) => Part { chunk: c.clone(), bone: NBONES + j, frame: f, skin: HashMap::new(), deform: HashMap::new() },
+                        None => continue,
+                    },
+                };
+                for v in &part.chunk.verts {
+                    top = top.max(part.frame.apply(v.pos.map(|x| x as f64))[1]);
+                }
+                parts.push(part);
+            }
+            continue;
+        }
         let placed = match att.get(&c.index) {
             Some(Att::Bone(b)) => frames.get(*b).copied().flatten().map(|f| (*b, f)),
-            Some(Att::Phys(bone, node, attach, seg)) => frames.get(*bone).copied().flatten().map(|pf| {
-                let o = add(pf.apply(*attach), [0.0, -seg * *node as f64, 0.0]); // rest: hang straight down
-                (*bone, Frame::at(o))
-            }),
             _ => None,
         };
         match placed {
@@ -533,12 +671,12 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
                         }
                     }
                 }
-                parts.push(Part { chunk: c, bone, frame, skin });
+                parts.push(Part { chunk: c, bone, frame, skin, deform: HashMap::new() });
             }
             None => skipped += 1,
         }
     }
-    Ok(Model { frames, parts, skipped, height: top, offsets: t })
+    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains })
 }
 
 // ---------------------------------------------------------------- animation baking
