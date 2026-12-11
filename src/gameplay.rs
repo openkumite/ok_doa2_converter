@@ -22,7 +22,8 @@
 //! - [4]: 32-byte records per attack index (the action record's byte 4, as [2]); `attack_turns` their byte 1 for the
 //!   indexes 0..255 (the game reads on past the section's few records): 1 = an action of state 0xE turns to the
 //!   camera's way (0x2C8D70, 0x2C9700); `throw_damage` per record the bytes its u32 4 points at, to 0xFF (0x2BFEB0:
-//!   a throw's / hold's damage by the hit count [64FAD0]); `b3` / `b32` bin [3] / [32] as u16s (per attack 6 / 17
+//!   a throw's / hold's damage by the hit count [64FAD0]; `throw_lists` / `hold_lists` the same of the bins [6] / [7]
+//!   records' u32 8, the thrown's in states 0xA / 0xB); `b3` / `b32` bin [3] / [32] as u16s (per attack 6 / 17
 //!   actions, 0x2C1060 / 0x2C11E8).
 //! - [8] `actions_b`: 16-byte records of the actions below 0x1E and from 0x25D (index action - 0x23F) that 0x2C0490
 //!   reads (byte 3 the state, 4, 0xC); the actions 0x1E..0x25C have theirs in the executable (common.json
@@ -118,10 +119,12 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// u16 actions its throws catch in states 0xA / 0xB (0x5AC460, 0x2C5930), a throw's 8 kinds on a downed foe (0x5AE4C0,
 /// 0x2C1258), the f64 range scales of 0x2CEFF0 (0x634990, 0x634998), per character a pointer to the 16-byte records
 /// of the attacks that blow the foe away (0x5AADA8, 0x2C4938: u16 action first, 0xFFFF ends), the 16-byte records of
-/// the reactions a wall near behind changes (0x5AC4E8, 0x2C4A30: u16 move first, 0xFFFF ends)).
+/// the reactions a wall near behind changes (0x5AC4E8, 0x2C4A30: u16 move first, 0xFFFF ends), the slides a hit
+/// pushes its victim back with (0x532640: 100 records {f32 speed, f32 slowing, f32 reach, s32 turn}; 0x29D740 keeps
+/// a record's address)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const HIT_TABLES: [(&str, [u32; 8]); 1] =
-    [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8])];
+const HIT_TABLES: [(&str, [u32; 9]); 1] =
+    [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8, 0x532640])];
 
 /// The camera task 0x217E30's data, per release: (executable, its first address, its end) (doa2core RE.md "Session
 /// 15": the programs 0x4335A4.., the triggers 0x43B7E8.., the shakes 0x3B8CB8; read by address).
@@ -129,7 +132,7 @@ const HIT_TABLES: [(&str, [u32; 8]); 1] =
 const CAMERA_DATA: [(&str, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x4438E0)];
 
 /// The hits' tables as JSON (`HIT_TABLES`).
-fn hit_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
+fn hit_tables(e: &Exe, t: [u32; 9]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
     let records =
@@ -152,6 +155,15 @@ fn hit_tables(e: &Exe, t: [u32; 8]) -> Option<Value> {
             })
             .collect::<Option<Vec<_>>>()?,
         "wall_reactions": rows16(e, t[7])?,
+        "slides": {
+            "base": t[8],
+            "records": (0..100)
+                .map(|i| {
+                    let r = t[8] + 16 * i;
+                    Some(json!([f32::from_bits(e.u32(r)?), f32::from_bits(e.u32(r + 4)?), f32::from_bits(e.u32(r + 8)?), e.u32(r + 12)? as i32]))
+                })
+                .collect::<Option<Vec<_>>>()?,
+        },
     }))
 }
 
@@ -588,6 +600,16 @@ fn fighter(d: &[u8]) -> Option<Value> {
                 .map(|p| (0..3).map(|i| Some(f32::from_bits(d.u32(p + 4 * i)?))).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
         })
     };
+    // the bytes a damage list pointer points at, to 0xFF (at most 32; the last record's pointer is 0xFFFFFFFF, a
+    // throw / hold record without a list has 0, the bins [6]' last one (Ayane's) points out of the bin: none)
+    let list = |mut p: u32| {
+        let mut v = Vec::new();
+        while p != 0 && v.len() < 32 && d.byte(p).is_some_and(|b| b != 0xFF) {
+            v.push(d.byte(p)?);
+            p += 1;
+        }
+        Some(v)
+    };
     Some(json!({
         "look": look,
         "actions": actions,
@@ -601,18 +623,9 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "commands": commands(d, recs(h[1], 4).map(|q| d.u32(q)).collect::<Option<Vec<_>>>()?.into_iter())?,
         "attacks": attacks,
         "hit_parts": hit_parts,
-        "throw_damage": recs(h[4], 32)
-            .map(|q| {
-                let mut p = d.u32(q + 4)?;
-                let mut v = Vec::new();
-                // the last record's pointer is 0xFFFFFFFF
-                while p != u32::MAX && v.len() < 32 && d.byte(p)? != 0xFF {
-                    v.push(d.byte(p)?);
-                    p += 1;
-                }
-                Some(v)
-            })
-            .collect::<Option<Vec<_>>>()?,
+        "throw_damage": recs(h[4], 32).map(|q| list(d.u32(q + 4)?)).collect::<Option<Vec<_>>>()?,
+        "throw_lists": recs(h[6], 0x18).map(|q| list(d.u32(q + 8)?)).collect::<Option<Vec<_>>>()?,
+        "hold_lists": recs(h[7], 0x18).map(|q| list(d.u32(q + 8)?)).collect::<Option<Vec<_>>>()?,
         "attack_turns": (0..256).map(|i| d.byte(h[4] + 32 * i + 1).unwrap_or(0)).collect::<Vec<_>>(),
         "actions_b": recs(h[8], 16).map(|p| d.get(p as usize..p as usize + 16)).collect::<Option<Vec<_>>>()?,
         "scripts": scripts(d, h[21], 1024, end(h[21]))?,
