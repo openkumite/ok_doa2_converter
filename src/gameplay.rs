@@ -125,13 +125,15 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// far (0x532D70, 0x2A0A90), the launches' (0x29E860): 145 12-byte records {s32 pitch, f32 speed, u8 kind} by a
 /// falling hit's byte 0xC (0x531C70), 5 kinds {f32 fall, fall past the top, slowing, slowing on} (0x532340), 3 x
 /// 12 {s32 pitch, f32 speed} by an attack's byte 0x21 and the victim's +0x45 (pointers at 0x5324B0), per character
-/// the speed (0x532528) and the lowest height (0x532590; x the f32 at 0x64B4B4)).
+/// the speed (0x532528) and the lowest height (0x532590; x the f32 at 0x64B4B4), the jumps' (0x29EF50 / 0x29F058) 3 x 3
+/// {s32 frames, f32 way} by +0x43 / +0x44 (0x5324C0), their f32 fall and x / z slowing (0x532518) and the f32 taken
+/// off the first speed (0x64B4BC)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const HIT_TABLES: [(&str, [u32; 16]); 1] = [(
+const HIT_TABLES: [(&str, [u32; 19]); 1] = [(
     "SLUS_200.71",
     [
         0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8, 0x532640, 0x532D70, 0x531C70,
-        0x532340, 0x5324B0, 0x532528, 0x532590, 0x64B4B4,
+        0x532340, 0x5324B0, 0x532528, 0x532590, 0x64B4B4, 0x5324C0, 0x532518, 0x64B4BC,
     ],
 )];
 
@@ -141,7 +143,7 @@ const HIT_TABLES: [(&str, [u32; 16]); 1] = [(
 const CAMERA_DATA: [(&str, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x4438E0)];
 
 /// The hits' tables as JSON (`HIT_TABLES`).
-fn hit_tables(e: &Exe, t: [u32; 16]) -> Option<Value> {
+fn hit_tables(e: &Exe, t: [u32; 19]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
     let records =
@@ -189,6 +191,11 @@ fn hit_tables(e: &Exe, t: [u32; 16]) -> Option<Value> {
             "speeds": (0..CHARACTERS).map(|c| f(t[13] + 4 * c)).collect::<Option<Vec<_>>>()?,
             "heights": (0..CHARACTERS).map(|c| f(t[14] + 4 * c)).collect::<Option<Vec<_>>>()?,
             "height_scale": f(t[15])?,
+        },
+        "jumps": {
+            "records": (0..9).map(|i| Some(json!([e.u32(t[16] + 8 * i)? as i32, f(t[16] + 8 * i + 4)?]))).collect::<Option<Vec<_>>>()?,
+            "fall": [f(t[17])?, f(t[17] + 4)?, f(t[17] + 8)?],
+            "lift": f(t[18])?,
         },
     }))
 }
