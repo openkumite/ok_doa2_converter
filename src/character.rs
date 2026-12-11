@@ -496,6 +496,9 @@ fn dat_shapes(dat: &[u8], q: Option<usize>) -> Vec<serde_json::Value> {
 /// vertices (.psp file offsets) 0x22D530 writes that point to.
 pub struct ClothRec {
     pub verts: Vec<Vec<Vec<u32>>>,
+    /// 0x22CA50's lists (vertex .psp offsets): the normals it clears (+0xEC), the triangles it adds (+0xF0), and per
+    /// copy (+0xF4) the source then the normals it goes to
+    pub normals: [Vec<Vec<u32>>; 3],
     pub json: serde_json::Value,
 }
 
@@ -503,11 +506,25 @@ pub struct ClothRec {
 /// 0x5D00 p): +0 .. +7 bytes, +8 .. +0x2C floats, +0x30 the columns' rest lengths, +0x60 the rows' angles, +0xA0 their
 /// lengths, +0xE0 .. pointers (from part 2's start): +0xE0 the rows' anchor points, +0xE4 the vertex list, +0xE8 the
 /// shapes, +0xF8 the anchors' vertices (flag 0x20: their places in the chunk, read from `psp` at the chunk's record
-/// `offs`). The normals' lists +0xEC .. +0xF4 (0x22CA50) are not exported.
+/// `offs`); on bone 0x0F the held item's record it hangs from.
 fn dat_cloths(dat: &[u8], psp: &[u8], offs: &[usize]) -> Vec<ClothRec> {
     let mut out = vec![];
     let Some(base) = rd32(dat, 4).map(|x| x as usize).filter(|&b| b != 0) else { return out };
     let f = |o: usize| rdf(dat, o).unwrap_or(0.0);
+    let i16_at = |o: usize| dat.get(o..o + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]]));
+    // the held item (type 4, 0x231540): its bone (+0), place (+0x10) and turns (+0x20 x, +0x22 y, +0x24 z) as it starts
+    let mut held = serde_json::Value::Null;
+    let mut o = base;
+    while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
+        o += 8;
+        if t & 0xff == 0xff {
+            break;
+        }
+        let r = base.wrapping_add(off as usize);
+        if t & 0xff == 4 && r + 0x26 <= dat.len() {
+            held = serde_json::json!({"bone": dat[r], "at": [f(r + 0x10), f(r + 0x14), f(r + 0x18)], "turn": [i16_at(r + 0x20), i16_at(r + 0x22), i16_at(r + 0x24)]});
+        }
+    }
     let mut o = base;
     while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
         o += 8;
@@ -564,6 +581,24 @@ fn dat_cloths(dat: &[u8], psp: &[u8], offs: &[usize]) -> Vec<ClothRec> {
                 }
             }
         }
+        // 0x22CA50's lists: the normals' (a vertex +0x10) words to 0xFFFFFFFF; the triangles' halfwords to 0xFFFF; the
+        // copies' words (bit 0: one more goes to) to 0xFFFFFFFF
+        let at = |a: u32| u32::try_from(chunk_at.wrapping_add((a & !1) as usize)).unwrap_or(u32::MAX).wrapping_sub(0x10);
+        let words = |l: Option<usize>| (0..).map_while(move |i| rd32(dat, l? + 4 * i).filter(|&w| w != 0xFFFF_FFFF)).collect::<Vec<_>>();
+        let clear = words(ptr(0xEC)).into_iter().map(|w| vec![at(w)]).collect();
+        let tris = ptr(0xF0).map_or(vec![], |l| {
+            let half = |o: usize| dat.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).filter(|&h| h != 0xFFFF);
+            (0..).map_while(|i| Some([half(l + 6 * i)?, half(l + 6 * i + 2)?, half(l + 6 * i + 4)?])).map(|t| t.iter().map(|&h| at(u32::from(h) + 0x10)).collect()).collect()
+        });
+        let mut copy: Vec<Vec<u32>> = vec![];
+        let mut more = false;
+        for w in words(ptr(0xF4)) {
+            match copy.last_mut() {
+                Some(c) if c.len() == 1 || more => c.push(at(w)),
+                _ => copy.push(vec![at(w)]),
+            }
+            more = copy.last().is_some_and(|c| c.len() > 1) && w & 1 != 0;
+        }
         let json = serde_json::json!({
             "ring": dat[r], "bone": dat[r + 1], "drawn": dat[r + 2], "chunk": chunk, "rows": rows, "cols": cols, "mid": dat[r + 6],
             "flags": flags, "seg": f(r + 8), "gravity": f(r + 0xC), "inertia": f(r + 0x10), "damping": f(r + 0x14),
@@ -572,8 +607,9 @@ fn dat_cloths(dat: &[u8], psp: &[u8], offs: &[usize]) -> Vec<ClothRec> {
             "angles": (0..rows).map(|i| rd32(dat, r + 0x60 + 4 * i).unwrap_or(0)).collect::<Vec<_>>(),
             "lens": (0..rows).map(|i| f(r + 0xA0 + 4 * i)).collect::<Vec<_>>(),
             "anchors": anchors, "at_verts": at_verts, "shapes": dat_shapes(dat, ptr(0xE8)),
+            "held": if dat[r + 1] == 0xF { held.clone() } else { serde_json::Value::Null },
         });
-        out.push(ClothRec { verts, json });
+        out.push(ClothRec { verts, normals: [clear, tris, copy], json });
     }
     out
 }
