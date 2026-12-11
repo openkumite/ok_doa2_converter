@@ -286,7 +286,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
     let mut g = gltf::Gltf::default();
     let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
     let mut mats: BTreeMap<(Option<u32>, bool, bool, bool), usize> = BTreeMap::new();
-    let mut prims: BTreeMap<(usize, usize, Option<[u32; 9]>), gltf::Prim> = BTreeMap::new();
+    let mut prims: BTreeMap<(usize, usize, Option<[u32; 10]>), gltf::Prim> = BTreeMap::new();
     let mut tris = 0;
     let mut seen = std::collections::HashMap::new();
     for c in chunks {
@@ -312,7 +312,8 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
         });
         // a primitive per chunk and, for a lit batch, per VU1 lighting (extras "doa2_light" as the fighters' parts,
         // character.md 12): the stages' code shows, hides and moves chunks one by one
-        let lit = (!prelit).then_some(c.light);
+        // (and the VU1 program the batch's Q+0x24 picks: 0x2A8840's MSCAL, psp::Chunk::mode)
+        let lit = (!prelit).then(|| std::array::from_fn::<f32, 10, _>(|i| c.light.get(i).copied().unwrap_or(c.mode as f32)));
         let p = prims.entry((mat, c.index, lit.map(|l| l.map(f32::to_bits)))).or_insert_with(|| {
             let extras = match lit {
                 Some(l) => serde_json::json!({"chunk": c.index, "doa2_light": l}),
@@ -634,17 +635,18 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             // geometry: one primitive per (texture, blend, VU1 lighting: extras "doa2_light" = psp::Chunk::light and variant),
             // skinned rigidly to the part's bone
             use std::collections::BTreeMap;
-            let mut prims: BTreeMap<(Option<u32>, bool, bool, [u32; 10]), gltf::Prim> = BTreeMap::new();
+            let mut prims: BTreeMap<(Option<u32>, bool, bool, [u32; 11]), gltf::Prim> = BTreeMap::new();
                         // each glb vertex's .psp offset (the part buffers' places), by primitive
-            let mut srcs: BTreeMap<(Option<u32>, bool, bool, [u32; 10]), Vec<u32>> = BTreeMap::new();
+            let mut srcs: BTreeMap<(Option<u32>, bool, bool, [u32; 11]), Vec<u32>> = BTreeMap::new();
             let mut tris = 0;
             let mut seen = std::collections::HashMap::new();
             for part in &model.parts {
                 let c = &part.chunk;
                 let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
                 let blend = c.blend;
-                // (the variant last: the highlight's power, character.md 12)
-                let light: [f32; 10] = std::array::from_fn(|i| c.light.get(i).copied().unwrap_or(c.variant));
+                // (then the variant: the highlight's power, character.md 12; last the VU1 program the batch's Q+0x24
+                // picks: 0x2A8840's MSCAL, psp::Chunk::mode)
+                let light: [f32; 11] = std::array::from_fn(|i| c.light.get(i).copied().unwrap_or(if i == 9 { c.variant } else { c.mode as f32 }));
                 let p = prims.entry((tex, blend, c.cull, light.map(f32::to_bits))).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]), extras: Some(serde_json::json!({"doa2_light": light})) });
                 let base = p.pos.len() as u32;
                 let j = node_of.get(&part.bone).copied().unwrap_or(root_node) as u16;
