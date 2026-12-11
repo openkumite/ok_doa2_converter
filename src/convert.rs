@@ -795,17 +795,14 @@ pub fn models(ctx: &Ctx) -> Result<()> {
 }
 
 /// A costume's face morphs (`<id>.face.json`, kumite_doa2::face): per face channel of its .apv (u32 offsets: +4
-/// channel 0's block, the brows and eyes; +0xC channel 2's, the mouth) the target per expression slot (-1: none) and per
-/// target the glb vertices it moves, `[vertex, dx, dy, dz]`. A block: u32 the targets, the vertices, .., +0xC the base's
-/// offset, +0x10 each target's (i16 x, y, z a vertex, 1/32768, the head's space); 0x236880 adds the targets by their
-/// weights to the base (`frame` the head's bind frame, `joint` its glb joint: a glb vertex on it at a base vertex's
-/// place is that vertex).
+/// channel 0's block, the brows and eyes; +0xC channel 2's, the mouth) the target per expression slot (-1: none), the
+/// base and each target as i16 x, y, z a vertex (1/32768, the head's space: 0x236880 / the VU0 program 0x3B18FC adds
+/// the targets by their weights to the base) and per vertex the glb vertices it is (`frame` the head's bind frame,
+/// kept as "frame" x, y, z axes and origin; `joint` its glb joint: a glb vertex on it at a base vertex's place). A
+/// block: u32 the targets, the vertices, .., +0xC the base's offset, +0x10 each target's.
 fn face_morphs(apv: &[u8], slots: [Option<Vec<i16>>; 2], prims: &[&crate::gltf::Prim], frame: &crate::character::Frame, joint: u16) -> Option<serde_json::Value> {
     let u32_at = |o: usize| Some(u32::from_le_bytes(apv.get(o..o + 4)?.try_into().ok()?) as usize);
-    let xyz = |o: usize| -> Option<[f64; 3]> {
-        let c = |k: usize| Some(i16::from_le_bytes(apv.get(o + 2 * k..o + 2 * k + 2)?.try_into().ok()?) as f64 / 32768.0);
-        Some([c(0)?, c(1)?, c(2)?])
-    };
+    let i16s = |o: usize, n: usize| -> Option<Vec<i16>> { (0..3 * n).map(|k| Some(i16::from_le_bytes(apv.get(o + 2 * k..o + 2 * k + 2)?.try_into().ok()?))).collect() };
     // the glb's vertices on the head alone, by their index in the mesh
     let mut head = Vec::new();
     let mut base = 0;
@@ -822,28 +819,19 @@ fn face_morphs(apv: &[u8], slots: [Option<Vec<i16>>; 2], prims: &[&crate::gltf::
         if n > 64 || verts > 4096 {
             return None;
         }
-        let places: Vec<Vec<usize>> = (0..verts)
+        let base = i16s(b + at, verts)?;
+        let places: Vec<Vec<usize>> = base
+            .chunks(3)
             .map(|v| {
-                let w = frame.apply(xyz(b + at + 6 * v)?);
-                Some(head.iter().filter(|(_, p)| (0..3).all(|c| (p[c] as f64 - w[c]).abs() < 1e-4)).map(|h| h.0).collect())
+                let w = frame.apply([0, 1, 2].map(|c| f64::from(v[c]) / 32768.0));
+                head.iter().filter(|(_, p)| (0..3).all(|c| (p[c] as f64 - w[c]).abs() < 1e-4)).map(|h| h.0).collect()
             })
-            .collect::<Option<_>>()?;
-        let targets = (0..n)
-            .map(|t| {
-                let o = b + u32_at(b + 0x10 + 4 * t)?;
-                let mut moved = Vec::new();
-                for (v, at) in places.iter().enumerate() {
-                    let d = frame.rot(xyz(o + 6 * v)?);
-                    if d != [0.0; 3] {
-                        moved.extend(at.iter().map(|&i| serde_json::json!([i, d[0] as f32, d[1] as f32, d[2] as f32])));
-                    }
-                }
-                Some(moved)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        channels.push(serde_json::json!({"channel": channel, "slots": slots, "targets": targets, "found": places.iter().filter(|p| !p.is_empty()).count(), "vertices": verts}));
+            .collect();
+        let targets = (0..n).map(|t| i16s(b + u32_at(b + 0x10 + 4 * t)?, verts)).collect::<Option<Vec<_>>>()?;
+        channels.push(serde_json::json!({"channel": channel, "slots": slots, "base": base, "targets": targets, "places": places}));
     }
-    (!channels.is_empty()).then(|| serde_json::json!({"channels": channels}))
+    let f = [frame.x, frame.y, frame.z, frame.o].concat();
+    (!channels.is_empty()).then(|| serde_json::json!({"frame": f, "channels": channels}))
 }
 
 /// Every chunk of a psp as its own mesh node "c<k>" (chunk record index k, in the chunk's own
