@@ -167,8 +167,9 @@ const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 
 /// `assets/stage_data/`: each stage's `sNN_dat.bin` as on the disc (+0x10.. its ground grid: u16 rows, the low 12 bits
 /// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
-/// "max", "rows", "row", "grid", "edges", "points", "edge_list"} or {"flat"}]}}, the values 0x3053B8 sets, run in
-/// ee (offsets into the file; "edges" the count, 0 / null pointers: no walls).
+/// "max", "rows", "row", "grid", "edges", "points", "edge_list"} or {"flat"}], "vs": true}}, the values 0x3053B8 sets,
+/// run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls); "vs": an arena of VERSUS's stage
+/// list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC).
 fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     if boot != GROUND.0 {
         return Ok(());
@@ -176,6 +177,8 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     let dir = assets.join("stage_data");
     std::fs::create_dir_all(&dir)?;
     let mut index = serde_json::Map::new();
+    let m = ee::mem::Mem::new(exe);
+    let vs: Vec<u32> = (0..64).map(|k| u32::from(m.rd16(0x5C7710 + 2 * k))).take_while(|&s| s != 0xFFFF).collect();
     for id in 0..45u32 {
         let file = format!("s{id:02}_dat.bin");
         let Ok(data) = std::fs::read(files.join(format!("dat/stage/stage{id:02}/{file}"))) else { continue };
@@ -184,6 +187,9 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
         let mut entry = json!({"file": file, "ground": ground});
         if let Some(w) = walls(exe, id) {
             entry["walls"] = w;
+        }
+        if vs.contains(&id) {
+            entry["vs"] = json!(true);
         }
         index.insert(format!("stage{id:02}"), entry);
     }
