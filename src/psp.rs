@@ -31,6 +31,9 @@ pub struct Chunk {
     pub blend: bool,
     /// fogged (PRIM.FGE of its strips' GIF tags: the GS mixes the fog colour in by the VU's F)
     pub fog: bool,
+    /// one side only: the strips' triangles the GS gets facing away carry ADC (M7's GS dump: a blended batch, draw mode
+    /// Q+0x34 = 1, with Q+0x28 bit 16; mode 0 and mode 1 without the bit keep both sides), wound by the strip alone
+    pub cull: bool,
     pub sphere: [f32; 4],
     /// the VU1 program's lighting (character.md 11; the same in every packet of a batch): the highlight's and the
     /// lights' scales (qw0 z, w), the colour scale (qw2, 128 = 1) and the highlight's colour (qw3 x, y, z)
@@ -106,6 +109,8 @@ pub fn parse(d: &[u8]) -> Result<Psp> {
                 tex: (tex != 0xffff_ffff && (tex as usize) < nt).then_some(tex),
                 mode,
                 gs3: u32le(d, sub + 0x0c),
+                // shortcut: draw mode 3 (bit 16 always set) unmeasured, left two-sided; upgrade: a GS dump of one
+                cull: u32le(d, sub + 0x34) == 1 && u32le(d, sub + 0x28) & 0x10000 != 0,
                 sphere,
                 ..Default::default()
             };
@@ -187,7 +192,7 @@ fn consume(buf: &[[u8; 16]], srcs: &[u32], c: &mut Chunk) {
         c.fog |= prim & 0x20 != 0;
         // tag hi dword: low half = winding bit (1: counter-clockwise around the normals,
         // 0: stored flipped); high half = vertices actually sent (NLOOP + swap flags).
-        let flip = w(q, 3) & 1 == 0;
+        let flip = w(q, 3) & 1 == 0 && !c.cull;
         q += 1;
         let base = c.verts.len() as u32;
         let mut swap = Vec::with_capacity(nloop);
@@ -235,7 +240,7 @@ fn consume(buf: &[[u8; 16]], srcs: &[u32], c: &mut Chunk) {
             }
             // The decoded winding agrees with the normals ~99% of the time; enforce it so
             // viewers never flip the normals of a mis-wound face.
-            if lit {
+            if lit && !c.cull {
                 let e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
                 let e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
                 let f = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
