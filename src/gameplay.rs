@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*", "faces"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round", "cpu", "light", "faces"}: the executable's command lists (0x5AF398 in
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round", "cpu", "light", "faces", "costumes"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -963,10 +963,17 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the face tables do not parse")?,
         None => Value::Null,
     };
+    // per character id (0..24) its costumes' folders (0x2EF710's table; none for SLPS_250.26)
+    let costumes = crate::character::RELEASES
+        .iter()
+        .find(|r| r.0 == boot)
+        .and_then(|&r| crate::character::Exe::from_bytes(r, exe.to_vec()).ok())
+        .map(|e| (0..25).map(|ch| (0..crate::character::COSTUMES).map(|c| e.costume_folder(ch, c)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>());
+    let costumes = costumes.flatten().map_or(Value::Null, |c| json!(c));
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round, "cpu": cpu, "light": light, "faces": faces}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round, "cpu": cpu, "light": light, "faces": faces, "costumes": costumes}),
         )?,
     )?;
     Ok(names)

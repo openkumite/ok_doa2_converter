@@ -35,6 +35,8 @@ pub struct Chunk {
     /// the VU1 program's lighting (character.md 11; the same in every packet of a batch): the highlight's and the
     /// lights' scales (qw0 z, w), the colour scale (qw2, 128 = 1) and the highlight's colour (qw3 x, y, z)
     pub light: [f32; 9],
+    /// qw3 w: the program's variant (0x237750 sets 8 / 10 / 12 too): the highlight raised to 1, 1, 2, 4, 8 for 4..12 (L043)
+    pub variant: f32,
     pub verts: Vec<Vertex>,
     pub tris: Vec<[u32; 3]>,
 }
@@ -169,6 +171,7 @@ fn consume(buf: &[[u8; 16]], srcs: &[u32], c: &mut Chunk) {
     let f = |q: usize, i: usize| f32::from_le_bytes(buf[q][i * 4..i * 4 + 4].try_into().unwrap());
     let nstrip = w(0, 0) as usize;
     c.light = [f(0, 2), f(0, 3), f(2, 0), f(2, 1), f(2, 2), f(2, 3), f(3, 0), f(3, 1), f(3, 2)];
+    c.variant = f(3, 3);
     let lit = c.mode != 2;
     let mut q = 4;
     for _ in 0..nstrip.min(256) {
