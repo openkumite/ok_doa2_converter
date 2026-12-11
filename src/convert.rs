@@ -415,14 +415,22 @@ pub struct StageRecord {
 
 /// The records of stage `id`'s draw lists, read where its draw code reads them: stage 12's 0x32E568, 0x5E8390 (29
 /// records, drawn when shown), the walls 0x5E8670 (38), 0x5E8848 (9), 0x5E88B8 (2); stage 14's 0x330E98, its list
-/// 0x5E9330 (8 u32), its flip-books 0x5E9350 / 0x5E9370 (32 bytes each) and chunk 75 (placed by the engine).
-// shortcut: stages 12 and 14 only (each stage has its own draw code); upgrade: the other stages' lists
+/// 0x5E9330 (8 u32), its flip-books 0x5E9350 / 0x5E9370 (32 bytes each) and chunk 75 (placed by the engine); stage
+/// 18's 0x3338F8, its lists 0x5E9A30 .. 0x5E9AF0 and chunks 10, 89, 90, 103, 104.
+// shortcut: stages 12, 14 and 18 only (each stage has its own draw code); upgrade: the other stages' lists
 pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     let m = ee::mem::Mem::new(exe);
     if id == 14 {
         let shown = |chunk: u16| StageRecord { wall: 0, chunk, shown: true };
         let list = (0..8).map(|k| m.rd32(0x5E9330 + 4 * k) as u16).chain((0..64).map(|k| u16::from(m.rd8(0x5E9350 + k)))).chain([75]);
         return Some(list.map(shown).collect());
+    }
+    if id == 18 {
+        // stage 18's draw code 0x3338F8: its lists (0x5E9A30 .. 0x5E9AF0) and chunks 10, 89, 90, 103, 104
+        let lists = [(0x5E9A30, 8), (0x5E9B18, 15), (0x5E9B58, 27), (0x5E9A00, 6), (0x5E9AD8, 5), (0x5E9AC0, 5), (0x5E9A20, 4), (0x5E9AF0, 10)];
+        let m = &m;
+        let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16)).chain([10, 89, 90, 103, 104]);
+        return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     let lists: &[(u32, u32)] = match id {
         12 => &[(0x5E8390, 29), (0x5E8670, 38), (0x5E8848, 9), (0x5E88B8, 2)],
