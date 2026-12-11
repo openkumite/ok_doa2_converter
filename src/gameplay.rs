@@ -121,10 +121,13 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// of the attacks that blow the foe away (0x5AADA8, 0x2C4938: u16 action first, 0xFFFF ends), the 16-byte records of
 /// the reactions a wall near behind changes (0x5AC4E8, 0x2C4A30: u16 move first, 0xFFFF ends), the slides a hit
 /// pushes its victim back with (0x532640: 100 records {f32 speed, f32 slowing, f32 reach, s32 turn}; 0x29D740 keeps
-/// a record's address)).
+/// a record's address), per character a pointer to the walks' (actions 0x15..0x1C) 2 x 5 {s32 way, f32 speed} near /
+/// far (0x532D70, 0x2A0A90)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const HIT_TABLES: [(&str, [u32; 9]); 1] =
-    [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8, 0x532640])];
+const HIT_TABLES: [(&str, [u32; 10]); 1] = [(
+    "SLUS_200.71",
+    [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8, 0x532640, 0x532D70],
+)];
 
 /// The camera task 0x217E30's data, per release: (executable, its first address, its end) (doa2core RE.md "Session
 /// 15": the programs 0x4335A4.., the triggers 0x43B7E8.., the shakes 0x3B8CB8; read by address).
@@ -132,7 +135,7 @@ const HIT_TABLES: [(&str, [u32; 9]); 1] =
 const CAMERA_DATA: [(&str, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x4438E0)];
 
 /// The hits' tables as JSON (`HIT_TABLES`).
-fn hit_tables(e: &Exe, t: [u32; 9]) -> Option<Value> {
+fn hit_tables(e: &Exe, t: [u32; 10]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
     let records =
@@ -164,6 +167,12 @@ fn hit_tables(e: &Exe, t: [u32; 9]) -> Option<Value> {
                 })
                 .collect::<Option<Vec<_>>>()?,
         },
+        "walks": (0..CHARACTERS)
+            .map(|c| match e.u32(t[9] + 4 * c)? {
+                0 => Some(Vec::new()),
+                p => (0..10).map(|i| Some(json!([e.u32(p + 8 * i)? as i32, f32::from_bits(e.u32(p + 8 * i + 4)?)]))).collect(),
+            })
+            .collect::<Option<Vec<_>>>()?,
     }))
 }
 
