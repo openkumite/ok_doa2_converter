@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round"}: the executable's command lists (0x5AF398 in
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round", "cpu"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -44,7 +44,7 @@
 //!   reads when a player goes down: own [25] by the action before ([64DD40]); the foe's [26] by the foe's throw
 //!   ([64DCD0]), [29] added by the action before ([29] goes on past its 0xFFFF with other data).
 //! - [29] / [9] `ai`: the CPU's (0x2040C8..) data, the bin's bytes from [29] to [9]'s end and the offset of the first
-//!   (`base`); [9] starts with 10 pointers into [29] (0x203F10 keeps its +0 / +0xC / +0x18 / +0x24).
+//!   (`base`) and of [9] (`nine`); [9] starts with 10 pointers into [29] (0x203F10 keeps its +0 / +0xC / +0x18 / +0x24).
 //! - [20] `frames`: per action 6 u16 (0x2C0438 / 0x2C07F8 copy them to [64E510..]; Kasumi P 0x84: 9, 2, 13, 3, 0, 0).
 //! - [21] `scripts`: per move id (& 0x3FF, 1024) the script's s16 words, from its start to the next script's (the
 //!   interpreter 0x28FD38 runs them), null when the move has none.
@@ -73,6 +73,10 @@ const INPUT_TABLES: [(&str, [u32; 12]); 1] = [(
     ],
 )];
 const CHARACTERS: u32 = 26;
+/// The executable's data the CPU player 0x2040C8 reads, per release, as raw [start, end) blocks (SLUS_200.71; doa2core
+/// RE.md "Session 24"): the CPU parameters 0x3B8590.. (27-byte records; 0x3B8AB0 the tables by [64E520], 0x3B8AC8 mode 0's).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+const CPU_DATA: [(&str, &[(u32, u32)]); 1] = [("SLUS_200.71", &[(0x3B8590, 0x3B8AE3)])];
 
 /// The executable's tables the action state machines 0x2C8BB0 read, per release (SLUS_200.71; doa2core RE.md "The
 /// action state machines"): (executable, the common action records 0x5AF458 (actions 0x1E..0x25C, 16 bytes), the 23
@@ -750,7 +754,7 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "down_time_thrown": pairs(26)?,
         "down_time_foe": pairs(29)?,
         // the CPU's data (0x2040C8..): [29] and [9] (its pointers, relocated by the game, are file offsets here)
-        "ai": {"base": h[29], "bytes": d.get(h[29] as usize..end(h[9]) as usize)?},
+        "ai": {"base": h[29], "nine": h[9], "bytes": d.get(h[29] as usize..end(h[9]) as usize)?},
     }))
 }
 
@@ -823,6 +827,14 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
         }
         None => Value::Null,
     };
+    let cpu = match CPU_DATA.iter().find(|c| c.0 == boot) {
+        Some((_, blocks)) => {
+            let e = Exe::new(exe).context("the executable is not an ELF")?;
+            let blocks = blocks.iter().map(|&(a, b)| Some(json!([a, (a..b).map(|p| e.byte(p)).collect::<Option<Vec<u8>>>()?]))).collect::<Option<Vec<_>>>();
+            json!({"blocks": blocks.context("the CPU's data is not in the executable")?})
+        }
+        None => Value::Null,
+    };
     let round = match ROUND_TABLES.iter().find(|c| c.0 == boot) {
         Some(&(_, t)) => round_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
             .context("the round start's tables do not parse")?,
@@ -831,7 +843,7 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round, "cpu": cpu}),
         )?,
     )?;
     Ok(names)
