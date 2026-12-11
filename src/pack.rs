@@ -157,12 +157,14 @@ fn motions(files: &Path, assets: &Path, fighters: &[String]) -> Result<()> {
 
 /// The ground setup 0x3053B8 of SLUS_200.71 (stage slot [64E34E], stage per slot [64E2E0], variant [64E313], the slot's
 /// `sNN_dat.bin` at [0x5C9B20 + 4 slot]) and what it sets: 0x650784.. cell, base, min x, min z, max x, max z, the rows
-/// 0x3059A8 takes neighbours within [65079C], row length [6507A0], grid [6507A8].
+/// 0x3059A8 takes neighbours within [65079C], row length [6507A0], grid [6507A8]; the walls 0x306090 reads: the edge
+/// count [6507A4], the points [6507AC] (f32 x, z), the edges [6507B0] (u16 a, u16 b, u16 angle, u8 kind, u8).
 const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 
 /// `assets/stage_data/`: each stage's `sNN_dat.bin` as on the disc (+0x10.. its ground grid: u16 rows, the low 12 bits
 /// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
-/// "max", "rows", "row", "grid"} or {"flat"}]}}, the values 0x3053B8 sets, run in ee.
+/// "max", "rows", "row", "grid", "edges", "points", "edge_list"} or {"flat"}]}}, the values 0x3053B8 sets, run in
+/// ee (offsets into the file; "edges" the count, 0 / null pointers: no walls).
 fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     if boot != GROUND.0 {
         return Ok(());
@@ -208,7 +210,9 @@ fn ground(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<Value> {
                 json!({"flat": c.m.rf32(GROUND.2 + 4) + 1.0})
             } else {
                 json!({"cell": f(0), "base": f(4), "min": [f(8), f(0xC)], "max": [f(0x10), f(0x14)],
-                    "rows": c.m.rd32(GROUND.2 + 0x18), "row": c.m.rd32(GROUND.2 + 0x1C), "grid": grid.wrapping_sub(FILE)})
+                    "rows": c.m.rd32(GROUND.2 + 0x18), "row": c.m.rd32(GROUND.2 + 0x1C), "grid": grid.wrapping_sub(FILE),
+                    "edges": c.m.rd32(GROUND.2 + 0x20), "points": c.m.rd32(GROUND.2 + 0x28).checked_sub(FILE),
+                    "edge_list": c.m.rd32(GROUND.2 + 0x2C).checked_sub(FILE)})
             });
         }
         let ins = c.fetch(pc);

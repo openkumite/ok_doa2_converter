@@ -60,7 +60,10 @@ const COMMON_SETS: u32 = 34;
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
 const INPUT_TABLES: [(&str, [u32; 12]); 1] = [(
     "SLUS_200.71",
-    [0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8, 0x3B5280, 0x3B5340, 0x5A8540, 0x5324C0],
+    [
+        0x3B7FB0, 0x3B80D8, 0x3B8178, 0x3B8268, 0x3B8248, 0x3B81E8, 0x3B8200, 0x3B52D8, 0x3B5280, 0x3B5340, 0x5A8540,
+        0x5324C0,
+    ],
 )];
 const CHARACTERS: u32 = 26;
 
@@ -111,13 +114,15 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// u16 actions its throws catch in states 0xA / 0xB (0x5AC460, 0x2C5930), a throw's 8 kinds on a downed foe (0x5AE4C0,
 /// 0x2C1258), the f64 range scales of 0x2CEFF0 (0x634990, 0x634998)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const HIT_TABLES: [(&str, [u32; 6]); 1] = [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998])];
+const HIT_TABLES: [(&str, [u32; 6]); 1] =
+    [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998])];
 
 /// The hits' tables as JSON (`HIT_TABLES`).
 fn hit_tables(e: &Exe, t: [u32; 6]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
-    let records = |a: u32, size: u32| (0..256).map(move |i| a + size * i).take_while(move |&r| u16at(r + 2) != Some(0xFFFF));
+    let records =
+        |a: u32, size: u32| (0..256).map(move |i| a + size * i).take_while(move |&r| u16at(r + 2) != Some(0xFFFF));
     Some(json!({
         "late": records(t[0], 6).map(|r| Some(json!([e.byte(r)?, u16at(r + 2)?, e.byte(r + 4)?]))).collect::<Option<Vec<_>>>()?,
         "throws": records(t[1], 4).map(|r| Some(json!([e.byte(r)?, u16at(r + 2)?]))).collect::<Option<Vec<_>>>()?,
