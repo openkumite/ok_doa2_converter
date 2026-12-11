@@ -30,6 +30,9 @@ pub fn exe_in(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 const NO_TABLE_ENTRY: [&str; 1] = ["kas08"];
 
+/// The face channels' tables per release: channel 0's and 2's (the slots' targets, the targets' count) per character.
+const FACE_SLOTS: [(&str, [[u32; 2]; 2]); 1] = [("SLUS_200.71", [[0x479D68, 0x479AE8], [0x479DE8, 0x479B68]])];
+
 pub fn char_index(prefix: &str) -> Option<usize> {
     Some(match prefix {
         "zac" => 0, "tin" => 1, "jan" => 2, "kte" => 3, "ryu" => 4, "kas" => 5, "gen" => 6, "hik" => 7, "bay" => 8,
@@ -157,6 +160,15 @@ impl Exe {
             *v = [self.f32(a)?, self.f32(a + 4)?, self.f32(a + 8)?];
         }
         Some(t)
+    }
+    /// A costume's face channel's (0: the brows and eyes, 2: the mouth) target per expression slot, -1 for none
+    /// (0x238EC0 / 0x239588 take the tables `FACE_SLOTS` per character and costume: 24 i16, and the targets' count).
+    pub fn face_slots(&self, ch: usize, costume: usize, channel: usize) -> Option<Vec<i16>> {
+        let t = FACE_SLOTS.iter().find(|t| t.0 == self.release.0)?.1[if channel == 0 { 0 } else { 1 }];
+        let i16_at = |va: u32| Some(i16::from_le_bytes(self.d.get(self.off(va)?..self.off(va)? + 2)?.try_into().ok()?));
+        let count = i16_at(self.u32(t[1] + 4 * ch as u32)? + 2 * costume as u32)?;
+        let at = self.u32(self.u32(t[0] + 4 * ch as u32)? + 4 * costume as u32)?;
+        (0..24).map(|k| i16_at(at + 2 * k).map(|i| if (0..count).contains(&i) { i } else { -1 })).collect()
     }
     /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
     pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
