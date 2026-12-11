@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton"}: the executable's command lists (0x5AF398 in
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -102,6 +102,33 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
         0x52F598, 0x5AB710, 0x52D780, 0x64B434,
     ],
 )];
+
+/// The hits 0x2CAEC0's tables, per release (SLUS_200.71; doa2core RE.md "Session 13"): (executable, the
+/// {character, -, move u16, frames, -} records after whose frames a move may be thrown (0x5AC138, 0x2C5EA8), the
+/// {character, -, move u16} throws whose foe may be thrown back (0x5AC120, 0x2C5E28), per character a pointer to the
+/// u16 actions its throws catch in states 0xA / 0xB (0x5AC460, 0x2C5930), a throw's 8 kinds on a downed foe (0x5AE4C0,
+/// 0x2C1258), the f64 range scales of 0x2CEFF0 (0x634990, 0x634998)).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+const HIT_TABLES: [(&str, [u32; 6]); 1] = [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998])];
+
+/// The hits' tables as JSON (`HIT_TABLES`).
+fn hit_tables(e: &Exe, t: [u32; 6]) -> Option<Value> {
+    let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
+    let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
+    let records = |a: u32, size: u32| (0..256).map(move |i| a + size * i).take_while(move |&r| u16at(r + 2) != Some(0xFFFF));
+    Some(json!({
+        "late": records(t[0], 6).map(|r| Some(json!([e.byte(r)?, u16at(r + 2)?, e.byte(r + 4)?]))).collect::<Option<Vec<_>>>()?,
+        "throws": records(t[1], 4).map(|r| Some(json!([e.byte(r)?, u16at(r + 2)?]))).collect::<Option<Vec<_>>>()?,
+        "thrown": (0..CHARACTERS)
+            .map(|c| match e.u32(t[2] + 4 * c)? {
+                0 => Some(Vec::new()),
+                p => u16_list(e, p),
+            })
+            .collect::<Option<Vec<_>>>()?,
+        "down_kinds": (0..8).map(|i| u16at(t[3] + 2 * i)).collect::<Option<Vec<_>>>()?,
+        "range_scale": [f64at(t[4])?, f64at(t[5])?],
+    }))
+}
 
 /// The skeleton task 0x2995E8's tables, per release: (executable, per character a pointer to its 23 bone offsets
 /// (0x52ED40: f32 x, y, z, 16 bytes apart; 0x299E48, 0x295A90), the head's per character (0x52FAF8, 16 bytes: a
@@ -616,10 +643,15 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the skeleton task's tables do not parse")?,
         None => Value::Null,
     };
+    let hits = match HIT_TABLES.iter().find(|c| c.0 == boot) {
+        Some(&(_, t)) => hit_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the hits' tables do not parse")?,
+        None => Value::Null,
+    };
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits}),
         )?,
     )?;
     Ok(names)
