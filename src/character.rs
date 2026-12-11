@@ -883,7 +883,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     // so this is how Tengu's wing segments are found. Wing chains then continue by chunk order.
     let mut by_bone: HashMap<usize, usize> = HashMap::new();
     for j in &joints {
-        if j.ring16.len() < 3 || frames.get(j.b2).copied().flatten().is_none() {
+        // (a bone of the list, 0..14, has its chunk there: Ayane aya00's chunk 28, a copy of her skirt, is not drawn)
+        if j.ring16.len() < 3 || frames.get(j.b2).copied().flatten().is_none() || (j.b2 < 15 && att.values().any(|a| matches!(a, Att::Bone(b) if *b == j.b2))) {
             continue;
         }
         // Candidates are whole chunks (all sub-batches together), nearest chunk number first:
