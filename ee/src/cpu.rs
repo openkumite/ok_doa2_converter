@@ -777,7 +777,9 @@ impl Cpu {
         if let Some((at, regs, ram)) = &self.trace {
             if at.contains(&pc) {
                 let mut v: Vec<String> = std::iter::once(pc).chain(regs.iter().map(|&k| self.r[k] as u32)).map(|v| format!("{v:x}")).collect();
-                v.extend(ram.iter().map(|&(a, n)| (0..n).map(|i| format!("{:02x}", self.m.rd8(a.wrapping_add(i)))).collect()));
+                // (an address 0xFFFFFF00 | k: the bytes at register k)
+                let at = |a: u32| if a >> 8 == 0xFF_FFFF { self.r[(a & 31) as usize] as u32 } else { a };
+                v.extend(ram.iter().map(|&(a, n)| (0..n).map(|i| format!("{:02x}", self.m.rd8(at(a).wrapping_add(i)))).collect()));
                 self.traced.push(v.join(" "));
             }
         }

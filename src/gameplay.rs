@@ -173,7 +173,11 @@ const LIGHT_TABLES: [(&str, [u32; 2]); 1] = [("SLUS_200.71", [0x5CA3C0, 0x5B1E30
 fn light_tables(e: &Exe, t: [u32; 2]) -> Option<Value> {
     let f = |a: u32| Some(f32::from_bits(e.u32(a)?));
     let v3 = |a: u32| Some([f(a)?, f(a + 4)?, f(a + 8)?]);
-    let light = |r: u32| Some(json!({"type": e.u16(r)?, "ambient": v3(r + 4)?, "colour": v3(r + 0x10)?, "pitch": e.u32(r + 0x1C)?, "yaw": e.u32(r + 0x20)?, "point": v3(r + 0x24)?}));
+    let light = |r: u32| {
+        Some(
+            json!({"type": e.u16(r)?, "ambient": v3(r + 4)?, "colour": v3(r + 0x10)?, "pitch": e.u32(r + 0x1C)?, "yaw": e.u32(r + 0x20)?, "point": v3(r + 0x24)?}),
+        )
+    };
     Some(json!({
         "stages": (0..STAGES).map(|s| (0..3).map(|i| light(t[0] + 0x90 * s + 0x30 * i)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
         "chr": (0..CHARACTERS).map(|c| e.byte(t[1] + c)).collect::<Option<Vec<u8>>>()?,
@@ -851,7 +855,10 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
     let cpu = match CPU_DATA.iter().find(|c| c.0 == boot) {
         Some((_, blocks)) => {
             let e = Exe::new(exe).context("the executable is not an ELF")?;
-            let blocks = blocks.iter().map(|&(a, b)| Some(json!([a, (a..b).map(|p| e.byte(p)).collect::<Option<Vec<u8>>>()?]))).collect::<Option<Vec<_>>>();
+            let blocks = blocks
+                .iter()
+                .map(|&(a, b)| Some(json!([a, (a..b).map(|p| e.byte(p)).collect::<Option<Vec<u8>>>()?])))
+                .collect::<Option<Vec<_>>>();
             json!({"blocks": blocks.context("the CPU's data is not in the executable")?})
         }
         None => Value::Null,

@@ -17,6 +17,7 @@
 //!                                  {"stageNN": {"file", "ground"}} (`grounds`)
 //! assets/audio/                    the sound banks' samples, the streamed sounds, the VS music and sound.json
 //!                                  (`sound`)
+//! assets/hud/                      the fight HUD's pictures and sprite definitions (`hud`; USA only)
 //! ```
 //!
 //! The fingerprint (FNV-1a 64 of every file's path and bytes, by path) names the conversion.
@@ -29,12 +30,12 @@ use std::path::{Path, PathBuf};
 
 pub const KIND: &str = "doa2";
 /// The pack's layout and content version (the engine asks to convert again when it is older).
-pub const FORMAT: i64 = 4;
+pub const FORMAT: i64 = 5;
 /// The folder of the files the game reads (its game root).
 pub const ASSETS: &str = "assets";
 
-/// The ROM_00.BIN members the pack is made from: the fighters, their motions, the stages and the sounds.
-const NEEDED: [&str; 4] = ["dat/char/", "dat/stage/", "bin/", "sound/"];
+/// The ROM_00.BIN members the pack is made from: the fighters, their motions, the stages, the sounds and the HUD.
+const NEEDED: [&str; 5] = ["dat/char/", "dat/stage/", "bin/", "sound/", "dat/sprite/game/"];
 
 /// The release (`character::RELEASES`) whose executable `SYSTEM.CNF`'s `BOOT2 = cdrom0:\SLUS_200.71;1` names; any
 /// other is refused (another release's addresses would read garbage).
@@ -113,6 +114,10 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     grounds(&ctx.src, &exe, boot, &assets)?;
     log("[doa2] sounds and music");
     crate::sound::write(&ctx.src, &files, &exe, boot, &assets)?;
+    if boot == GROUND.0 {
+        log("[doa2] the fight HUD");
+        crate::hud::write(&ctx.src, &exe, &files, &assets)?;
+    }
 
     let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
     let names = |kind: &str| -> Vec<Value> {
