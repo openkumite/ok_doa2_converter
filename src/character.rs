@@ -489,19 +489,28 @@ fn dat_chains(dat: &[u8]) -> Vec<ChainRec> {
 /// it, 0x22FDB0 draws it while attached (state 1, the start) at bone +1 moved by +0x20 and turned by +0x30 / +0x32 /
 /// +0x34 (X, Y, Z, 0x10000 a turn; Z first), chunk +0x36; prop type 3 (+0) it never draws. Type 4 (a held item,
 /// Tengu's fan): 0x231540 copies it, 0x2315A8 draws it (scale 1 at the start) at bone +0 moved by +0x10 and turned by
-/// +0x20 / +0x22 / +0x24, chunk +2.
+/// +0x20 / +0x22 / +0x24, chunk +2. Type 2 (cloth) with +2 set: 0x22E4E0 draws chunk +3 at bone +1, 0x0F being the
+/// held item's matrix (0x2315A8 leaves it at 0x45EAB0).
 fn dat_props(dat: &[u8]) -> Vec<(usize, usize, Frame)> {
     let mut out = vec![];
     let Some(base) = rd32(dat, 4).map(|x| x as usize).filter(|&b| b != 0) else { return out };
     let f = |o: usize| rdf(dat, o).unwrap_or(0.0);
     let a = |o: usize| dat.get(o..o + 2).map_or(0, |b| i16::from_le_bytes([b[0], b[1]])) as f64 * std::f64::consts::TAU / 65536.0;
     let mut o = base;
+    let mut held = None;
     while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
         o += 8;
         if t & 0xff == 0xff {
             break;
         }
         let r = base.wrapping_add(off as usize);
+        if t & 0xff == 2 && r + 4 <= dat.len() && dat[r + 2] != 0 {
+            // shortcut: the cloth's chunk as stored (its rest shape), without 0x22D530's simulated vertices; port the
+            // cloth step when a moving cloth is checked against the PS2
+            let on = if dat[r + 1] == 0xF { held } else { Some((dat[r + 1] as usize, I3)) };
+            out.extend(on.map(|(b, at)| (b, dat[r + 3] as usize, at)));
+            continue;
+        }
         // (bone, chunk, offset, angles) places per type
         let (b, k, m, n) = match t & 0xff {
             0 if r + 0x38 <= dat.len() && dat[r] != 3 => (r + 1, r + 0x36, r + 0x20, r + 0x30),
@@ -509,6 +518,9 @@ fn dat_props(dat: &[u8]) -> Vec<(usize, usize, Frame)> {
             _ => continue,
         };
         let at = Frame::at([f(m), f(m + 4), f(m + 8)]).then(&rot_zyx(a(n), a(n + 2), a(n + 4)));
+        if t & 0xff == 4 {
+            held = Some((dat[b] as usize, at));
+        }
         out.push((dat[b] as usize, u16::from_le_bytes([dat[k], dat[k + 1]]) as usize, at));
     }
     out
@@ -995,7 +1007,7 @@ mod tests {
         // part 2 at 0x10: a type 0 prop (bas01's hat: bone 1, chunk 1, raised 0.2), a type 3 one, a type 4 held item
         let mut d = vec![0u8; 0x200];
         d[4] = 0x10;
-        for (i, (t, off)) in [(0u8, 0x40u8), (0, 0x80), (4, 0xC0), (0xFF, 0)].iter().enumerate() {
+        for (i, (t, off)) in [(0u8, 0x40u8), (0, 0x80), (4, 0xC0), (2, 0xE8), (0xFF, 0)].iter().enumerate() {
             d[0x10 + 8 * i] = *t;
             d[0x14 + 8 * i] = *off;
         }
@@ -1007,8 +1019,9 @@ mod tests {
         d[0xD0] = 11;
         d[0xD2] = 40;
         d[0xF5] = 0x40; // +0x24: Z a quarter turn
+        d[0xF8..0xFC].copy_from_slice(&[0, 0xF, 1, 41]);
         let p = super::dat_props(&d);
-        assert_eq!(p.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), [(1, 1), (11, 40)]);
+        assert_eq!(p.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), [(1, 1), (11, 40), (11, 41)]);
         assert!((p[0].2.o[1] - 0.2).abs() < 1e-6 && (p[1].2.x[1] - 1.0).abs() < 1e-6);
     }
     /// The costumes' folders and Ryu's costume 0 materials as the game loads them (ee, the m05 boot: 0x2AE8B8 loads files
