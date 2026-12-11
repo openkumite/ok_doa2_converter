@@ -78,9 +78,12 @@ const CHARACTERS: u32 = 26;
 /// lists 0x5A81D0 of 0x2C0B50, the move-end actions 0x5B1A18 of 0x2BDAD0, its index remap 0x5AC080 (0x2C4640), the
 /// actions 0x5ABFF8 of 0x2C46A0) and the move start 0x2CE0F8's: per character the turn of 0x2BEA48 (0x52F0C8: s16
 /// by +0x34 == 1), per character whether 0x2C2518 swaps actions (0x5AC088) and its {chr|FF, ?, action, to} records
-/// (0x5AC0A8), the moves 0x2C44B8 turns around (0x5AC060).
+/// (0x5AC0A8), the moves 0x2C44B8 turns around (0x5AC060); and the win poses': per character the {u8 test, -, u16
+/// action} records of the match's last round (0x5ACDB0, 0x2C6400), the {u8 character, u8 test, -, -, u32} records
+/// of 7 actions each (0x5ACE68, to character 0xFF; 0x2C6358) and the 7 when none (0x5ACC88), the actions of state 0xC
+/// by +0x35 and +0x37 (0x5AE498, 2 x 4 u16; 0x2C6840).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-type FightTables = (&'static str, u32, [u32; 23], u32, u32, u32, u32, [u32; 4]);
+type FightTables = (&'static str, u32, [u32; 23], u32, u32, u32, u32, [u32; 8]);
 const FIGHT_TABLES: [FightTables; 1] = [(
     "SLUS_200.71",
     0x5AF458,
@@ -92,7 +95,7 @@ const FIGHT_TABLES: [FightTables; 1] = [(
     0x5B1A18,
     0x5AC080,
     0x5ABFF8,
-    [0x52F0C8, 0x5AC088, 0x5AC0A8, 0x5AC060],
+    [0x52F0C8, 0x5AC088, 0x5AC0A8, 0x5AC060, 0x5ACDB0, 0x5ACE68, 0x5ACC88, 0x5AE498],
 )];
 /// The executable's tables the script interpreter 0x28FD38 reads, per release (SLUS_200.71; doa2core RE.md "The
 /// script interpreter"): (executable, the hit-part lists of op 0x20 (0x52D5D0, 67 pointers, 0x291E80) and of op 0x34
@@ -391,6 +394,23 @@ fn fight_tables(e: &Exe, t: &FightTables) -> Option<Value> {
             .map(|p| Some([u16::from(e.byte(p)?), u16::from(e.byte(p + 1)?), u16at(p + 2)?, u16at(p + 4)?]))
             .collect::<Option<Vec<_>>>()?,
         "turned_moves": u16_list(e, t.7[3])?,
+        "win_last": (0..CHARACTERS)
+            .map(|c| match e.u32(t.7[4] + 4 * c)? {
+                0 => Some(Vec::new()),
+                p => (0..64)
+                    .map(|i| p + 4 * i)
+                    .take_while(|&r| u16at(r + 2) != Some(0xFFFF))
+                    .map(|r| Some([u16::from(e.byte(r)?), u16at(r + 2)?]))
+                    .collect(),
+            })
+            .collect::<Option<Vec<_>>>()?,
+        "win_lists": (0..64)
+            .map(|i| t.7[5] + 8 * i)
+            .take_while(|&r| e.byte(r) != Some(0xFF))
+            .map(|r| Some(json!([e.byte(r)?, e.byte(r + 1)?, (0..7).map(|k| u16at(e.u32(r + 4)? + 2 * k)).collect::<Option<Vec<_>>>()?])))
+            .collect::<Option<Vec<_>>>()?,
+        "win_none": (0..7).map(|k| u16at(t.7[6] + 2 * k)).collect::<Option<Vec<_>>>()?,
+        "win_state_c": (0..8).map(|k| u16at(t.7[7] + 2 * k)).collect::<Option<Vec<_>>>()?,
     }))
 }
 
