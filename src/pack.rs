@@ -177,10 +177,25 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
         let Ok(data) = std::fs::read(files.join(format!("dat/stage/stage{id:02}/{file}"))) else { continue };
         let ground = (0..4u64).map(|variant| ground(exe, id, variant, &data)).collect::<Result<Vec<_>>>()?;
         std::fs::write(dir.join(&file), &data)?;
-        index.insert(format!("stage{id:02}"), json!({"file": file, "ground": ground}));
+        let mut entry = json!({"file": file, "ground": ground});
+        if let Some(w) = walls(exe, id) {
+            entry["walls"] = w;
+        }
+        index.insert(format!("stage{id:02}"), entry);
     }
     std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
+}
+
+/// The stages' walls their draw code shows by the eye (`convert::stage_lists`' wall records) as {"chunk", "point",
+/// "normal", "fade"} (`kumite_doa2::stage::wall`): its point and normal (f32 x, y, z, w each at the record's pointer),
+/// "fade" when its +0xB is 0 (drawn at d >= 0.5, faded in by 2 d above 0, hidden at d <= 0; else drawn at d >= 0).
+fn walls(exe: &[u8], id: u32) -> Option<Value> {
+    let m = ee::mem::Mem::new(exe);
+    let f = |a: u32| f64::from(f32::from_bits(m.rd32(a)));
+    let v3 = |a: u32| json!([f(a), f(a + 4), f(a + 8)]);
+    let list = convert::stage_lists(exe, id)?.into_iter().filter(|r| r.wall != 0);
+    Some(list.map(|r| json!({"chunk": r.chunk, "point": v3(r.wall), "normal": v3(r.wall + 0x10), "fade": !r.shown})).collect())
 }
 
 /// 0x3053B8 run in ee for stage `id`, `variant`, with its dat file at 0x1000000.

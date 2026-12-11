@@ -28,6 +28,8 @@ pub struct Prim {
     pub col: Option<Vec<[f32; 4]>>,
     pub joints: Option<Vec<[u16; 4]>>,
     pub weights: Option<Vec<[f32; 4]>>,
+    /// the primitive's extras (a stage chunk's {"chunk": k})
+    pub extras: Option<Value>,
 }
 
 impl Gltf {
@@ -135,6 +137,9 @@ impl Gltf {
             let mut prim = json!({"attributes": attrs, "indices": self.accessors.len() - 1, "mode": 4});
             if let Some(m) = p.material {
                 prim["material"] = json!(m);
+            }
+            if let Some(e) = p.extras {
+                prim["extras"] = e;
             }
             out.push(prim);
         }

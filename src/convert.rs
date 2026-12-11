@@ -241,7 +241,7 @@ pub fn icons(ctx: &Ctx) -> Result<()> {
             let t = g.add_png(&png);
             let m = g.add_material("icon", Some(t), false);
             let n = icon.pos.len() as u32;
-            let mesh = g.add_mesh("icon", vec![gltf::Prim { pos: icon.pos.clone(), nrm: icon.nrm.clone(), uv: icon.uv.clone(), idx: (0..n).collect(), material: Some(m), col: None, joints: None, weights: None }]);
+            let mesh = g.add_mesh("icon", vec![gltf::Prim { pos: icon.pos.clone(), nrm: icon.nrm.clone(), uv: icon.uv.clone(), idx: (0..n).collect(), material: Some(m), col: None, joints: None, weights: None, extras: None }]);
             let node = g.add_node(serde_json::json!({"name": "icon", "mesh": mesh}));
             g.add_root(node);
             let dir = ctx.out.join("models/icon");
@@ -286,7 +286,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
     let mut g = gltf::Gltf::default();
     let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
     let mut mats: BTreeMap<(Option<u32>, bool, bool), usize> = BTreeMap::new();
-    let mut prims: BTreeMap<usize, gltf::Prim> = BTreeMap::new();
+    let mut prims: BTreeMap<(usize, usize), gltf::Prim> = BTreeMap::new();
     let mut tris = 0;
     let mut seen = std::collections::HashMap::new();
     for c in chunks {
@@ -305,7 +305,8 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
             let label = match tex { Some(t) => format!("tex{t:03}"), None => "untextured".into() };
             g.add_material_mode(&label, ti.map(|x| x.0), mode)
         });
-        let p = prims.entry(mat).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: if prelit { Some(vec![]) } else { None }, joints: None, weights: None });
+        // a primitive per chunk: the stages' code shows, hides and moves chunks one by one
+        let p = prims.entry((mat, c.index)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: if prelit { Some(vec![]) } else { None }, joints: None, weights: None, extras: Some(serde_json::json!({"chunk": c.index})) });
         let base = p.pos.len() as u32;
         for v in &c.verts {
             p.pos.push(v.pos);
@@ -403,8 +404,31 @@ fn stage_names(exe: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// A record of a stage's draw lists (SLUS_200.71, 0xC bytes): +0 a pointer to a wall's point and normal (0: not a
+/// wall), +8 s16 its chunk (the psp's chunk record), +0xB s8 `shown` (not a wall: drawn; a wall: drawn while the eye
+/// is in front, else faded by it).
+pub struct StageRecord {
+    pub wall: u32,
+    pub chunk: u16,
+    pub shown: bool,
+}
+
+/// The records of stage `id`'s draw lists, read where its draw code reads them: stage 12's 0x32E568, 0x5E8390 (29
+/// records, drawn when shown), the walls 0x5E8670 (38), 0x5E8848 (9), 0x5E88B8 (2).
+// shortcut: stage 12's only (each stage has its own draw code); upgrade: the other stages' lists
+pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
+    let lists: &[(u32, u32)] = match id {
+        12 => &[(0x5E8390, 29), (0x5E8670, 38), (0x5E8848, 9), (0x5E88B8, 2)],
+        _ => return None,
+    };
+    let m = ee::mem::Mem::new(exe);
+    let record = |r: u32| StageRecord { wall: m.rd32(r), chunk: m.rd16(r + 8), shown: m.rd8(r + 0xB) != 0 };
+    Some(lists.iter().flat_map(|&(at, n)| (0..n).map(move |k| at + 0xC * k)).map(record).collect())
+}
+
 pub fn stages(ctx: &Ctx) -> Result<()> {
-    let names = crate::character::exe_in(&ctx.src.parent().unwrap_or(&ctx.src).join("raw")).and_then(|p| std::fs::read(p).ok()).map(|e| stage_names(&e)).unwrap_or_default();
+    let exe = crate::character::exe_in(&ctx.src.parent().unwrap_or(&ctx.src).join("raw")).and_then(|p| std::fs::read(p).ok());
+    let names = exe.as_deref().map(stage_names).unwrap_or_default();
     let dirs: Vec<PathBuf> = ctx.files_with_ext("psp").into_iter().filter(|p| p.to_string_lossy().contains("/dat/stage/")).collect();
     dirs.par_iter().for_each(|p| {
         let r: Result<()> = (|| {
@@ -451,9 +475,12 @@ pub fn stages(ctx: &Ctx) -> Result<()> {
             });
             let is_local = |c: &crate::psp::Chunk| (c.sphere[0] * c.sphere[0] + c.sphere[2] * c.sphere[2]).sqrt() < 2.0 && c.sphere[3] < 10.0;
             let fallback: Vec<&crate::psp::Chunk> = psp.chunks.iter().filter(|c| !is_local(c)).collect();
-            let (world, source): (Vec<&crate::psp::Chunk>, &str) = match &placed {
-                Some(p) => (p.iter().collect(), "game draw list"),
-                None => (fallback, "heuristic (run tools/gen_stage_placements.py)"),
+            // the chunks the stage's draw code draws (walls too: shown by the eye in the engine)
+            let listed: Option<std::collections::BTreeSet<usize>> = exe.as_deref().zip(name.strip_prefix("stage").and_then(|n| n.parse().ok())).and_then(|(e, id)| stage_lists(e, id)).map(|l| l.iter().filter(|r| r.shown || r.wall != 0).map(|r| usize::from(r.chunk)).collect());
+            let (world, source): (Vec<&crate::psp::Chunk>, &str) = match (&listed, &placed) {
+                (Some(l), _) => (psp.chunks.iter().filter(|c| l.contains(&c.index)).collect(), "the stage's draw lists"),
+                (None, Some(p)) => (p.iter().collect(), "game draw list"),
+                (None, None) => (fallback, "heuristic (run tools/gen_stage_placements.py)"),
             };
             let drawn: std::collections::BTreeSet<usize> = world.iter().map(|c| c.index).collect();
             let all: std::collections::BTreeSet<usize> = psp.chunks.iter().map(|c| c.index).collect();
@@ -556,7 +583,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 let c = &part.chunk;
                 let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
                 let blend = c.blend;
-                let p = prims.entry((tex, blend)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]) });
+                let p = prims.entry((tex, blend)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]), extras: None });
                 let base = p.pos.len() as u32;
                 let j = node_of.get(&part.bone).copied().unwrap_or(root_node) as u16;
                 for v in &c.verts {
@@ -724,7 +751,7 @@ pub fn psp_chunks_glb(psp: &crate::psp::Psp, pngs: &[Option<Vec<u8>>]) -> Vec<u8
                 let label = match tex { Some(t) => format!("tex{t:03}"), None => "untextured".into() };
                 g.add_material_mode(&label, ti.map(|x| x.0), mode)
             });
-            let p = prims.entry(mat).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: if prelit { Some(vec![]) } else { None }, joints: None, weights: None });
+            let p = prims.entry(mat).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: if prelit { Some(vec![]) } else { None }, joints: None, weights: None, extras: None });
             let base = p.pos.len() as u32;
             for v in &c.verts {
                 p.pos.push(v.pos);
