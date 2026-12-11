@@ -422,8 +422,8 @@ pub struct StageRecord {
 /// records, drawn when shown), the walls 0x5E8670 (38), 0x5E8848 (9), 0x5E88B8 (2); stage 14's 0x330E98, its list
 /// 0x5E9330 (8 u32), its flip-books 0x5E9350 / 0x5E9370 (32 bytes each) and chunk 75 (placed by the engine); stage
 /// 18's 0x3338F8, its lists 0x5E9A30 .. 0x5E9AF0 and chunks 10, 89, 90, 103, 104; stage 10's 0x32AAC8, its list
-/// 0x5E79D8, its audience 0x5E7C00 / 0x5E7C28 and the chunks it names; stage 38's 0x360790.
-// shortcut: stages 10, 12, 14, 18 and 38 only (each stage has its own draw code); upgrade: the other stages' lists
+/// 0x5E79D8, its audience 0x5E7C00 / 0x5E7C28 and the chunks it names; stage 9's 0x325578; stage 38's 0x360790.
+// shortcut: stages 9, 10, 12, 14, 18 and 38 only (each stage has its own draw code); upgrade: the other stages' lists
 pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     let m = ee::mem::Mem::new(exe);
     if id == 14 {
@@ -444,6 +444,15 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let m = &m;
         let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16)).chain([10, 89, 90, 103, 104]);
         return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 9 {
+        // stage 9's draw code 0x325578: its lists (0x5E7178 .. 0x5E73F8) and the chunks it names (the shaft's walls,
+        // cage and wheels, gates, rungs, the lift's floor, doors, lamps and corners)
+        let lists = [(0x5E71F8, 24), (0x5E71B8, 15), (0x5E7178, 15), (0x5E72C0, 43), (0x5E7258, 8), (0x5E7278, 17), (0x5E7370, 32), (0x5E73F8, 5)];
+        let m = &m;
+        let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16));
+        let fixed = [25, 40, 41, 42, 43, 44, 48, 49, 50, 51, 53, 54, 58, 59, 77, 79, 80, 82, 83, 84, 90, 119, 134, 135, 141, 170, 171];
+        return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 38 {
         // stage 38's draw code 0x360790: its tables 0x5F7600 .. 0x5F7970 (lists, the bolts' and the flip-book's frames,
