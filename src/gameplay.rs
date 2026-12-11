@@ -661,6 +661,25 @@ fn words16(b: &[u8]) -> Vec<i16> {
     b.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect()
 }
 
+/// A costume's `.dat` part 2 kind 5 record (0x231BA8's wings: two of 3 bones, the second mirrored), or None: its
+/// frames (+0), the rest angles (+4: per bone x, y, z), per bone its keys (+8 / +0xC / +0x10: x, y, z a frame) and its
+/// place in the bone before (+0x18: f32 x, y, z, 0x10 bytes each). The draw nodes (+0x14) are left out.
+fn wings(d: &[u8]) -> Option<Value> {
+    let base = d.u32(4)?;
+    let r = (0..).map_while(|i| d.u32(base + 8 * i).filter(|t| t & 0xFF != 0xFF).map(|t| (t, i))).find(|(t, _)| t & 0xFF == 5)?;
+    let r = base + d.u32(base + 8 * r.1 + 4)?;
+    let (frames, at) = (d.u32(r)?, |k: u32| Some(base + d.u32(r + k)?));
+    let angles = |a: u32, n: u32| Some(words16(d.get(a as usize..(a + 6 * n) as usize)?).chunks(3).map(|c| c.to_vec()).collect::<Vec<_>>());
+    let f = |a: u32| Some(f32::from_bits(d.u32(a)?));
+    let places = (0..3).map(|i| Some(vec![f(at(0x18)? + 16 * i)?, f(at(0x18)? + 16 * i + 4)?, f(at(0x18)? + 16 * i + 8)?])).collect::<Option<Vec<_>>>()?;
+    Some(json!({
+        "frames": frames,
+        "rest": angles(at(4)?, 3)?,
+        "keys": [angles(at(8)?, frames)?, angles(at(0xC)?, frames)?, angles(at(0x10)?, frames)?],
+        "places": places,
+    }))
+}
+
 /// The JSON of a fighter's bin (one with command lists); None when it does not parse.
 fn fighter(d: &[u8]) -> Option<Value> {
     let h: [u32; 34] = (0..34).map(|i| d.u32(4 * i)).collect::<Option<Vec<_>>>()?.try_into().ok()?;
@@ -798,7 +817,14 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
         if name == "anime_cm" || d.u32(4) == Some(0) {
             continue;
         }
-        let v = fighter(&d).with_context(|| format!("bin/{name}.bin: the fight data does not parse"))?;
+        let mut v = fighter(&d).with_context(|| format!("bin/{name}.bin: the fight data does not parse"))?;
+        // (the costumes' files go by the character's prefix: tengu's are tng00, tng01..)
+        const PREFIXES: [&str; 19] = ["zac", "tin", "jan", "kte", "ryu", "kas", "gen", "hik", "bay", "bas", "mam", "lei", "aya", "wba", "lor", "tng", "yti", "pdg", "sam"];
+        let pre = PREFIXES.into_iter().find(|p| crate::character::motion_files(p).iter().any(|m| name.starts_with(m))).unwrap_or(&name);
+        v["wings"] = (0..)
+            .map_while(|k| std::fs::read(files.join(format!("dat/char/{pre}{k:02}/{pre}{k:02}.dat"))).ok())
+            .map(|d| wings(&d).unwrap_or(Value::Null))
+            .collect();
         std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&v)?)?;
         names.push(name);
     }
