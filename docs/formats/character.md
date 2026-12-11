@@ -440,3 +440,19 @@ inserted. With this correction, triangles that disagree with their vertex normal
 (kas00), 82 to 6 (tin00), 54 to 2 (bay03), 53 to 5 (jan05) and 103 to 43 (hik05). The fraction of
 edges shared by exactly two triangles rises from about 0.81 to about 0.90 on all five, with
 identical triangle counts. `tri_ref.expand` and `doa2conv/src/psp.rs` implement the corrected rule.
+
+## 12. Lighting (from VU1 code) **[code, ee-checked]**
+
+The renderer's MPG packet (SLUS file 0x1B2B50, VA 0x3B18F0 .vutext) lights every vertex in its loop L011..L0CC.
+Init L262 loads VU 4..7 with the 3 lights' directions in model space (0x533030), 16..19 with their colours and the
+ambient (0x533070..0x5330A0), 25 with the eye way normalize(eye - target) (0x5330B0). Per batch the UNPACK buffer holds
+qw0 = (nstrip, qwc, highlight scale z, light scale w), qw2 = colour scale rgba (128 = 1), qw3 = highlight colour rgb
+(w: program variant 4 / 6, both power 1); constant within a batch (11588 batches checked). Per light i, toward it L:
+
+    d_i = max(0, n.L x w),  s_i = max(0, (2(n.L)n - L).E) x z
+    colour = qw2.rgb (A + sum C_i d_i) + qw3.rgb sum C_i s_i   (128 = 1, at most 255), alpha = qw2.w
+
+The GS then modulates the texel by it. The pack keeps one glTF primitive per (texture, blend, these 9 values) with
+extras `doa2_light` = [z, w, qw2 r, g, b, a, qw3 r, g, b]. The lights themselves: common.json "light" (gameplay.rs:
+the stage table 0x5CA3C0 + 0x90 stage, 3 x 0x30 records; per character 0x5B1E30), turned per frame by 0x2D3308
+(OpenKumite's kumite_doa2::light).
