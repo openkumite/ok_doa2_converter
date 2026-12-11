@@ -15,6 +15,8 @@
 //!                                  motion/index.json {fighter: file, "common": "comon.mot"}
 //! assets/stage_data/sNN_dat.bin    the stages' data files as the disc has them (the ground grid, ..) and index.json
 //!                                  {"stageNN": {"file", "ground"}} (`grounds`)
+//! assets/audio/                    the sound banks' samples, the streamed sounds, the VS music and sound.json
+//!                                  (`sound`)
 //! ```
 //!
 //! The fingerprint (FNV-1a 64 of every file's path and bytes, by path) names the conversion.
@@ -27,12 +29,12 @@ use std::path::{Path, PathBuf};
 
 pub const KIND: &str = "doa2";
 /// The pack's layout and content version (the engine asks to convert again when it is older).
-pub const FORMAT: i64 = 3;
+pub const FORMAT: i64 = 4;
 /// The folder of the files the game reads (its game root).
 pub const ASSETS: &str = "assets";
 
-/// The ROM_00.BIN members the pack is made from: the fighters, their motions and the stages.
-const NEEDED: [&str; 3] = ["dat/char/", "dat/stage/", "bin/"];
+/// The ROM_00.BIN members the pack is made from: the fighters, their motions, the stages and the sounds.
+const NEEDED: [&str; 4] = ["dat/char/", "dat/stage/", "bin/", "sound/"];
 
 /// The release (`character::RELEASES`) whose executable `SYSTEM.CNF`'s `BOOT2 = cdrom0:\SLUS_200.71;1` names; any
 /// other is refused (another release's addresses would read garbage).
@@ -109,6 +111,8 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     let gameplay = crate::gameplay::write(&ctx.src, &exe, boot, &assets)?;
     motions(&ctx.src, &assets, &gameplay)?;
     grounds(&ctx.src, &exe, boot, &assets)?;
+    log("[doa2] sounds and music");
+    crate::sound::write(&ctx.src, &files, &exe, boot, &assets)?;
 
     let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
     let names = |kind: &str| -> Vec<Value> {
@@ -195,7 +199,10 @@ fn walls(exe: &[u8], id: u32) -> Option<Value> {
     let f = |a: u32| f64::from(f32::from_bits(m.rd32(a)));
     let v3 = |a: u32| json!([f(a), f(a + 4), f(a + 8)]);
     let list = convert::stage_lists(exe, id)?.into_iter().filter(|r| r.wall != 0);
-    Some(list.map(|r| json!({"chunk": r.chunk, "point": v3(r.wall), "normal": v3(r.wall + 0x10), "fade": !r.shown})).collect())
+    Some(
+        list.map(|r| json!({"chunk": r.chunk, "point": v3(r.wall), "normal": v3(r.wall + 0x10), "fade": !r.shown}))
+            .collect(),
+    )
 }
 
 /// 0x3053B8 run in ee for stage `id`, `variant`, with its dat file at 0x1000000.

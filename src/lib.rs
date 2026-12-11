@@ -5,6 +5,7 @@
 
 pub mod gameplay;
 pub mod pack;
+pub mod sound;
 #[rustfmt::skip]
 #[allow(dead_code, clippy::all, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 pub mod audio;

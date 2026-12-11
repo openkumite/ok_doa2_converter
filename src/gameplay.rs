@@ -157,7 +157,9 @@ const STAGES: u32 = 0x2E;
 
 /// A round's start's tables as JSON (`ROUND_TABLES`).
 fn round_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
-    let kinds = (0..STAGES).map(|s| (0..12).map(|k| e.byte(t[1] + 12 * s + k)).collect::<Option<Vec<u8>>>()).collect::<Option<Vec<_>>>()?;
+    let kinds = (0..STAGES)
+        .map(|s| (0..12).map(|k| e.byte(t[1] + 12 * s + k)).collect::<Option<Vec<u8>>>())
+        .collect::<Option<Vec<_>>>()?;
     let n = kinds.iter().flatten().max().map_or(0, |&m| u32::from(m) + 1);
     let f32at = |a: u32| Some(f32::from_bits(e.u32(a)?));
     Some(json!({
@@ -528,10 +530,18 @@ fn args(op: u8) -> usize {
 }
 
 /// Memory the matcher's pointers point into: a bin (pointer = offset) or the executable (pointer = address).
-trait Mem {
+pub(crate) trait Mem {
     fn byte(&self, p: u32) -> Option<u8>;
     fn u32(&self, p: u32) -> Option<u32> {
         Some(u32::from_le_bytes([self.byte(p)?, self.byte(p + 1)?, self.byte(p + 2)?, self.byte(p + 3)?]))
+    }
+    fn u16(&self, p: u32) -> Option<u16> {
+        Some(u16::from_le_bytes([self.byte(p)?, self.byte(p + 1)?]))
+    }
+    /// The NUL-ended string at `p` (at most 256 bytes).
+    fn cstr(&self, p: u32) -> Option<String> {
+        let b: Vec<u8> = (p..p + 256).map_while(|a| self.byte(a).filter(|&c| c != 0)).collect();
+        Some(String::from_utf8_lossy(&b).into_owned())
     }
 }
 impl Mem for [u8] {
@@ -539,13 +549,13 @@ impl Mem for [u8] {
         self.get(p as usize).copied()
     }
 }
-struct Exe<'a> {
+pub(crate) struct Exe<'a> {
     d: &'a [u8],
     /// PT_LOAD segments: (file offset, address, size)
     segs: Vec<(u32, u32, u32)>,
 }
 impl Exe<'_> {
-    fn new(d: &[u8]) -> Option<Exe<'_>> {
+    pub(crate) fn new(d: &[u8]) -> Option<Exe<'_>> {
         let w = |o: u32| d.u32(o);
         let (phoff, phnum) = (w(0x1C)?, u16::from_le_bytes([d.byte(0x2C)?, d.byte(0x2D)?]));
         let segs = (0..u32::from(phnum))

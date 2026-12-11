@@ -23,7 +23,7 @@ required-features = ["cli"]
 cli = ["dep:clap"]
 
 [dependencies]
-ok_converter_common = { git = "https://github.com/openkumite/ok_converter_common", branch = "main", default-features = false, features = ["disc"] }
+ok_converter_common = { git = "https://github.com/openkumite/ok_converter_common", branch = "main", default-features = false, features = ["disc", "psx"] }
 ee = { path = "ee" }
 anyhow = "1.0.105"
 hound = "3.5.1"
