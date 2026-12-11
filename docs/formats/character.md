@@ -211,6 +211,12 @@ until type 0xFF **[code 0x22C6A0]**. Types: 0 -> handler 0x2312A8, 1 -> 0x22D258
 2 -> 0x22F070 (cloth grid, references psp vertex offsets directly), 0xFE -> extra chain tied to the
 previous record, 0xFD/0xFC -> model parameters, others -> 0x232888.
 
+Type 0 (prop: Bass's hat, Gen Fu's straw hat) **[code 0x22FAE0, 0x22FDB0]**: +0 prop type (3: never drawn by
+0x22FDB0), +1 bone, +0x20 vec3 offset, +0x30/+0x32/+0x34 s16 turns about X/Y/Z (0x10000 a turn, Z applied first),
++0x36 u16 chunk. At the start (state 1) it is drawn at bone * offset * turns. Type 4 (held item: Tengu's fan handle)
+**[code 0x231540, 0x2315A8]**: +0 bone, +2 u16 chunk, +0x10 offset, +0x20/+0x22/+0x24 turns, drawn the same way
+(scale 1 at the start); its matrix is the "bone 0x0F" of other records (the fan's type 2 cloth).
+
 Type 1 (chain) record (decoded fields only):
 ```
 +0x00 u8  nodes            +0x01 u8 bone (matrix slot the chain hangs from)
