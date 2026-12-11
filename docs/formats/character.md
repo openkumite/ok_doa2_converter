@@ -479,12 +479,18 @@ within a batch (11588 batches checked). Per light i, toward it L:
     colour = qw2.rgb (A + sum C_i d_i) + qw3.rgb sum C_i s_i   (128 = 1, at most 255), alpha = qw2.w
 
 The GS then modulates the texel by it. The pack keeps one glTF primitive per (texture, blend, these 9 values) with
-extras `doa2_light` = [z, w, qw2 r, g, b, a, qw3 r, g, b] (fighters: and the variant, after the material records). The lights themselves: common.json "light" (gameplay.rs:
+extras `doa2_light` = [z, w, qw2 r, g, b, a, qw3 r, g, b] (fighters: and the variant, after the material records),
+and last the program (below). The lights themselves: common.json "light" (gameplay.rs:
 the stage table 0x5CA3C0 + 0x90 stage, 3 x 0x30 records; per character 0x5B1E30), turned per frame by 0x2D3308
 (OpenKumite's kumite_doa2::light).
 
-Stages use the same program for their lit batches (modes 0/4/6; prelit mode 2 runs L28E: vertex colour and alpha,
-no qw2). There is no reflection pass in a fight: no mirrored matrix among the chunk draws (ee draws3d, stage 10), no
+The program is the batch's Q+0x24 (0x237628 sets it from a costume's record +0x2C): 0x2A8840 starts the VU1 at it by
+MSCAL when it changes (0x2A88B0 MSCNT else), entries L000..L008 **[code, GS-checked M9]**:
+- 0 (L00A, main loop L011) as above; 2 (L28E): pre-lit, the vertices' colour and alpha, no qw2;
+- 4 (L328): `colour = qw2.rgb (A + sum C_i max(0, n.L))`, no highlight, the lights' scale 1 (M9's dump: Ayane's iris,
+  record 0x4665A0 with mode 4, is grey 102 x (0.4 + light 1's colour d), not the record's magenta qw3);
+- 6 (L3C8): unlit, qw2 rgba as every vertex's colour.
+Fighters: 7368 batches 0, 2643 4, 99 textured 6 (zac03, kas03/12...); stages: 2915 0, 2635 2, 11150 4, 3891 6. There is no reflection pass in a fight: no mirrored matrix among the chunk draws (ee draws3d, stage 10), no
 framebuffer copy among the 2D draws (tbp 2240 = the shadows' alpha, 4480 = the HUD); 0x2358C8 (mirrored fighters,
 scale -1 / -0.5) runs only when [64EF60] is set. A shiny floor is a lit batch with qw2 w < 128 (stage 10's floor
 chunks 11/13/14/16: 0.6..0.9) drawn over the stage's mirrored copy below y 0 (stage 10's chunks 3/4). Stages with

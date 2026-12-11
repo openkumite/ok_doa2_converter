@@ -23,7 +23,9 @@ pub struct Chunk {
     pub index: usize,
     pub sub: usize,
     pub tex: Option<u32>,
-    /// 2 = pre-lit vertex colours, 0/4/6 = normals
+    /// Q+0x24: the VU1 program 0x2A8840 starts by MSCAL for it (0x237628 may set it from a costume's record): 0 L00A
+    /// (lit with the highlight, character.md 12), 2 L28E (pre-lit vertex colours), 4 L328 (lit, no highlight, the
+    /// lights' scale 1), 6 L3C8 (unlit: the colour scale qw2 as every vertex's colour)
     pub mode: u32,
     /// render flags (gs3 word of the sub-batch header)
     pub gs3: u32,
