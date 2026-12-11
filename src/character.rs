@@ -420,15 +420,7 @@ fn dat_chains(dat: &[u8]) -> Vec<ChainRec> {
             continue;
         }
         let (nodes, bone) = (dat[r] as usize, dat[r + 1] as usize);
-        let mut shapes = vec![];
-        let mut q = ptr(r, 0x54).unwrap_or(dat.len());
-        while let (Some(&b), Some(&k)) = (dat.get(q), dat.get(q + 1)) {
-            if k == 0xff || q + 0x1c > dat.len() {
-                break;
-            }
-            shapes.push(serde_json::json!({"bone": b, "kind": k, "p": (0..6).map(|i| f(q + 4 + 4 * i)).collect::<Vec<_>>()}));
-            q += 0x1c;
-        }
+        let shapes = dat_shapes(dat, ptr(r, 0x54));
         let draw: Vec<u16> = match ptr(r, 0x58) {
             Some(d) => (0..nodes).map_while(|i| dat.get(d + 2 * i..d + 2 * i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]))).collect(),
             None => vec![],
@@ -485,6 +477,107 @@ fn dat_chains(dat: &[u8]) -> Vec<ChainRec> {
     out
 }
 
+/// The collision shapes at `q` (0x1C bytes each until kind 0xFF: bone, kind, 6 floats from +4), as kumite_doa2's
+/// chains::Shape reads them.
+fn dat_shapes(dat: &[u8], q: Option<usize>) -> Vec<serde_json::Value> {
+    let mut shapes = vec![];
+    let mut q = q.unwrap_or(dat.len());
+    while let (Some(&b), Some(&k)) = (dat.get(q), dat.get(q + 1)) {
+        if k == 0xff || q + 0x1c > dat.len() {
+            break;
+        }
+        shapes.push(serde_json::json!({"bone": b, "kind": k, "p": (0..6).map(|i| rdf(dat, q + 4 + 4 * i).unwrap_or(0.0)).collect::<Vec<_>>()}));
+        q += 0x1c;
+    }
+    shapes
+}
+
+/// A cloth of `.dat` part 2 (type 2): its fields as kumite_doa2::cloth reads them, and per row and column 1..C the
+/// vertices (.psp file offsets) 0x22D530 writes that point to.
+pub struct ClothRec {
+    pub verts: Vec<Vec<Vec<u32>>>,
+    pub json: serde_json::Value,
+}
+
+/// The type 2 records (0x22D8F8, SLUS_200.71, copies one into the player's cloth state, 0x290 bytes at 0x447F40 +
+/// 0x5D00 p): +0 .. +7 bytes, +8 .. +0x2C floats, +0x30 the columns' rest lengths, +0x60 the rows' angles, +0xA0 their
+/// lengths, +0xE0 .. pointers (from part 2's start): +0xE0 the rows' anchor points, +0xE4 the vertex list, +0xE8 the
+/// shapes, +0xF8 the anchors' vertices (flag 0x20: their places in the chunk, read from `psp` at the chunk's record
+/// `offs`). The normals' lists +0xEC .. +0xF4 (0x22CA50) are not exported.
+fn dat_cloths(dat: &[u8], psp: &[u8], offs: &[usize]) -> Vec<ClothRec> {
+    let mut out = vec![];
+    let Some(base) = rd32(dat, 4).map(|x| x as usize).filter(|&b| b != 0) else { return out };
+    let f = |o: usize| rdf(dat, o).unwrap_or(0.0);
+    let mut o = base;
+    while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
+        o += 8;
+        if t & 0xff == 0xff {
+            break;
+        }
+        let r = base.wrapping_add(off as usize);
+        if t & 0xff != 2 || r + 0xFC > dat.len() {
+            continue;
+        }
+        let ptr = |o: usize| rd32(dat, r + o).filter(|&p| p != 0).map(|p| base + p as usize);
+        let (rows, cols, flags, chunk) = (dat[r + 4] as usize, dat[r + 5] as usize, dat[r + 7], dat[r + 3] as usize);
+        // the anchors: a record per row (flag 1: one x >= 99.0 more before a row taking the next bone's matrix)
+        let mut anchors = vec![];
+        if let Some(a) = ptr(0xE0) {
+            let mut row = 0;
+            while row < rows || anchors.len() < rows {
+                let at = a + 16 * anchors.len();
+                let Some(v) = (0..4).map(|i| rdf(dat, at + 4 * i)).collect::<Option<Vec<_>>>() else { break };
+                if !(flags & 1 != 0 && row < rows && 99.0 <= v[0]) {
+                    row += 1;
+                }
+                anchors.push(v);
+            }
+        }
+        // flag 0x20: each row's anchor is a vertex of the chunk
+        let chunk_at = offs.get(chunk).copied().unwrap_or(usize::MAX);
+        let at_verts: Vec<Vec<f64>> = match ptr(0xF8) {
+            Some(l) if flags & 0x20 != 0 => (0..rows)
+                .map_while(|i| {
+                    let v = chunk_at.checked_add(rd32(dat, l + 4 * i)? as usize)?;
+                    (0..3).map(|k| rdf(psp, v + 4 * k)).collect()
+                })
+                .collect(),
+            _ => vec![],
+        };
+        // 0x22D530's walk: per row, per column 1..C, a vertex's places (bit 0: one more follows) until 0xFFFFFFFF
+        let mut verts = vec![vec![vec![]; cols]; rows];
+        if let Some(mut l) = ptr(0xE4) {
+            'all: for row in verts.iter_mut() {
+                for v in row.iter_mut() {
+                    loop {
+                        match rd32(dat, l) {
+                            Some(0xFFFF_FFFF) | None => break 'all,
+                            Some(a) => {
+                                v.extend(u32::try_from(chunk_at.wrapping_add((a & !1) as usize)).ok());
+                                l += 4;
+                                if a & 1 == 0 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let json = serde_json::json!({
+            "ring": dat[r], "bone": dat[r + 1], "drawn": dat[r + 2], "chunk": chunk, "rows": rows, "cols": cols, "mid": dat[r + 6],
+            "flags": flags, "seg": f(r + 8), "gravity": f(r + 0xC), "inertia": f(r + 0x10), "damping": f(r + 0x14),
+            "reach": f(r + 0x18), "drop": f(r + 0x1C), "decay": f(r + 0x20), "stiffness": f(r + 0x24), "wind": f(r + 0x28),
+            "cap": f(r + 0x2C), "rest": (0..cols).map(|i| f(r + 0x30 + 4 * i)).collect::<Vec<_>>(),
+            "angles": (0..rows).map(|i| rd32(dat, r + 0x60 + 4 * i).unwrap_or(0)).collect::<Vec<_>>(),
+            "lens": (0..rows).map(|i| f(r + 0xA0 + 4 * i)).collect::<Vec<_>>(),
+            "anchors": anchors, "at_verts": at_verts, "shapes": dat_shapes(dat, ptr(0xE8)),
+        });
+        out.push(ClothRec { verts, json });
+    }
+    out
+}
+
 /// Props of `.dat` part 2 as they start: (bone, chunk, frame in the bone's). Type 0: 0x22FAE0 (SLUS_200.71) copies
 /// it, 0x22FDB0 draws it while attached (state 1, the start) at bone +1 moved by +0x20 and turned by +0x30 / +0x32 /
 /// +0x34 (X, Y, Z, 0x10000 a turn; Z first), chunk +0x36; prop type 3 (+0) it never draws. Type 4 (a held item,
@@ -505,8 +598,7 @@ fn dat_props(dat: &[u8]) -> Vec<(usize, usize, Frame)> {
         }
         let r = base.wrapping_add(off as usize);
         if t & 0xff == 2 && r + 4 <= dat.len() && dat[r + 2] != 0 {
-            // shortcut: the cloth's chunk as stored (its rest shape), without 0x22D530's simulated vertices; port the
-            // cloth step when a moving cloth is checked against the PS2
+            // (its rest shape: kumite_doa2::cloth moves the vertices 0x22D530 writes)
             let on = if dat[r + 1] == 0xF { held } else { Some((dat[r + 1] as usize, I3)) };
             out.extend(on.map(|(b, at)| (b, dat[r + 3] as usize, at)));
             continue;
@@ -589,6 +681,8 @@ pub struct Model {
     /// the game's costume number of this file (its list's place in the character's table; Zack's, Gen Fu's and Lei
     /// Fang's do not follow the file numbers: zac01 is costume 0); none: no list
     pub costume: Option<usize>,
+    /// the cloths (kumite_doa2::cloth moves them)
+    pub cloths: Vec<ClothRec>,
 }
 
 /// 0x2371F0 at the costume's load: each material record (`own`, its values `from`) sets the VU1 lighting of batch
@@ -891,7 +985,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
         }
     }
     let part_chunks = lists.as_ref().map(|l| l[&0xFE].iter().filter_map(|&c| Some((usize::from(c), u32::try_from(*p.offs.get(usize::from(c))?).ok()?))).collect()).unwrap_or_default();
-    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks, costume })
+    let cloths = dat_cloths(&dat, &pspd, &p.offs);
+    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks, costume, cloths })
 }
 
 // ---------------------------------------------------------------- animation baking
