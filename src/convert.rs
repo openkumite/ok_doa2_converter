@@ -306,22 +306,27 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
             g.add_material_mode(&label, ti.map(|x| x.0), mode)
         });
         // a primitive per chunk: the stages' code shows, hides and moves chunks one by one
-        let p = prims.entry((mat, c.index)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: if prelit { Some(vec![]) } else { None }, joints: None, weights: None, extras: Some(serde_json::json!({"chunk": c.index})) });
+        let p = prims.entry((mat, c.index)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: Some(vec![]), joints: None, weights: None, extras: Some(serde_json::json!({"chunk": c.index})) });
+        // (a lit batch's alpha: its colour scale's (qw2 w, 128 = 1), the translucency of floors over the stage's
+        // mirrored copy beneath, character.md 12; prelit batches (VU1 L28E) take their vertices' colours and alpha)
+        // shortcut: a lit batch's colour is white, not the VU1 lighting (qw2 rgb x the lights + the highlight; many
+        // have qw2 rgb 0: lit by the highlight alone); upgrade: light the stage's lit batches as the fighters'
+        let scale = [1.0, 1.0, 1.0, (c.light[5] / 128.0).clamp(0.0, 1.0)];
         let base = p.pos.len() as u32;
         for v in &c.verts {
             p.pos.push(v.pos);
             p.nrm.push(v.nrm);
             p.uv.push(v.uv);
             if let Some(col) = p.col.as_mut() {
-                col.push(v.col.map(|x| x.clamp(0.0, 1.0)));
+                col.push(if prelit { v.col.map(|x| x.clamp(0.0, 1.0)) } else { scale });
             }
         }
         emit_tris(p, base, &c.tris, &mut seen, 0.002);
         tris += c.tris.len();
     }
     // pre-lit prims: drop normals (lighting is baked)
-    for p in prims.values_mut() {
-        if p.col.is_some() {
+    for ((mat, _), p) in prims.iter_mut() {
+        if mats.iter().any(|(k, m)| m == mat && k.2) {
             p.nrm.clear();
         }
     }
