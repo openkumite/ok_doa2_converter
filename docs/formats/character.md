@@ -456,3 +456,11 @@ The GS then modulates the texel by it. The pack keeps one glTF primitive per (te
 extras `doa2_light` = [z, w, qw2 r, g, b, a, qw3 r, g, b]. The lights themselves: common.json "light" (gameplay.rs:
 the stage table 0x5CA3C0 + 0x90 stage, 3 x 0x30 records; per character 0x5B1E30), turned per frame by 0x2D3308
 (OpenKumite's kumite_doa2::light).
+
+Stages use the same program for their lit batches (modes 0/4/6; prelit mode 2 runs L28E: vertex colour and alpha,
+no qw2). There is no reflection pass in a fight: no mirrored matrix among the chunk draws (ee draws3d, stage 10), no
+framebuffer copy among the 2D draws (tbp 2240 = the shadows' alpha, 4480 = the HUD); 0x2358C8 (mirrored fighters,
+scale -1 / -0.5) runs only when [64EF60] is set. A shiny floor is a lit batch with qw2 w < 128 (stage 10's floor
+chunks 11/13/14/16: 0.6..0.9) drawn over the stage's mirrored copy below y 0 (stage 10's chunks 3/4). Stages with
+such batches: 02, 03, 04, 05, 06, 08, 10, 12, 13, 14, 16, 18, 19, 20, 21, 24, 25, 28, 29, 30, 31, 33, 34, 36, 37, 38,
+39, 40, 41, 42, 44.
