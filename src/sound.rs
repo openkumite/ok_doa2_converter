@@ -4,9 +4,9 @@
 //! ```text
 //! audio/bank/<bank>/<vagi>.wav  a Sony IECS bank's samples (PS-ADPCM, their Vagi rate): fight_se1 / fight_se2 (ports
 //!                               0 / 1) and every fighter's voice bank of the English voices (0x5A4CA0)
-//! audio/vb/<dir>/<stem>.wav     the streamed sounds (raw PS-ADPCM .vb, 22050 Hz mono): the English table 0x5A4F10's
+//! audio/vb/<dir>/<stem>.wav     the streamed sounds (raw PS-ADPCM .vb, mono, 23438 Hz: measured): the English table 0x5A4F10's
 //!                               (sounds 0x8000 + k) and the announcer's (sound/sys/)
-//! audio/music/<stem>.flac       the VS matches' music (sound/<stem>.int, 44100 Hz stereo, L / R in 0x200-byte blocks)
+//! audio/music/<stem>.flac       the VS matches' music (sound/<stem>.int, 48000 Hz stereo: PCSX2-measured, L / R in 0x200-byte blocks)
 //! audio/sound.json              {"banks": {bank: {note: [{"file", "speed", "gain"}]}}, "voices": {chr: {"bank", "id"}},
 //!                               "streams": [file index per sound 0x8000 + k], "files": {file index: vb path},
 //!                               "bgm": [music file per BGM id, 0x5A51C8], "bgm_of_chr": 0x4F08C8, "vs_bgm": 0x4F0E28}
@@ -82,7 +82,8 @@ pub fn write(files: &Path, rom: &[RomFile], exe: &[u8], boot: &str, assets: &Pat
         let wav = format!("vb/{}.wav", p.trim_start_matches("sound/").rsplit_once('.').map_or(p, |s| s.0));
         let pcm = crate::audio::decode_psadpcm(&std::fs::read(files.join(p))?, true);
         std::fs::create_dir_all(out.join(&wav).parent().context("a vb path")?)?;
-        crate::audio::write_wav(&out.join(&wav), &pcm, 22050, 1)?;
+        // (PCSX2 M3: a win quote matches at 1.06 x 22050 Hz; 2000 / 4096 x 48000 = 23437.5 Hz taken)
+        crate::audio::write_wav(&out.join(&wav), &pcm, 23438, 1)?;
         vb.insert(i.to_string(), wav.into());
     }
     // the music: BGM id -> file; the VS rotation's tracks converted
@@ -100,7 +101,7 @@ pub fn write(files: &Path, rom: &[RomFile], exe: &[u8], boot: &str, assets: &Pat
         let flac = out.join(format!("music/{stem}.flac"));
         if !flac.exists() {
             let pcm = crate::audio::decode_int(&std::fs::read(files.join(format!("sound/{stem}.int")))?, 0x200);
-            let pcm = ok_converter_common::psx::Pcm { rate: 44100, channels: 2, samples: pcm };
+            let pcm = ok_converter_common::psx::Pcm { rate: 48000, channels: 2, samples: pcm };
             std::fs::write(&flac, ok_converter_common::psx::flac(&pcm)?)?;
         }
     }
