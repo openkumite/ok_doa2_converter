@@ -39,7 +39,6 @@ pub fn run(o: &Opts) -> Result<()> {
     if let Some(p) = &o.load_state {
         m.load_state(&std::fs::read(p)?).map_err(|e| anyhow!(e))?;
     }
-    }
     let mut out = match &o.dump {
         Some(p) => Some(std::io::BufWriter::new(std::fs::File::create(p)?)),
         None => None,
