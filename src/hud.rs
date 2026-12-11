@@ -7,9 +7,11 @@
 //!
 //! ```text
 //! hud/<sheet>_<image>_<clut>.png   an image chunk decoded with a CLUT chunk (the upload's rectangle only)
-//! hud/index.json                   {"sprites": {id: S}, "fighters": {chr: [S x 5]}}, S = [png, u, v, du, dv, w, h]
+//! hud/index.json                   {"sprites": {id: S}, "fighters": {chr: [S x 5]}, "glows": {clut: {id: S}}},
+//!                                  S = [png, u, v, du, dv, w, h]
 //! ```
 //! u, v, du, dv: the texels drawn (the png's); w, h: the sprite's size on the 640 x 448 frame (the field's h x 2).
+//! "glows": the small font's glows (294..=331) in the CLUT entries its texts set (0x261C98: 0x2E, 0x30, 0x32).
 
 use crate::tex::{Chunk, Tgs};
 use anyhow::{Context, Result};
@@ -79,9 +81,10 @@ struct Sheet<'a> {
 impl Sheet<'_> {
     /// Sprite `id`'s [png, u, v, texels across, down, w, h] (the png written once), None when its entries are not
     /// this sheet's; `moved`: u, v from the upload's place (0x2621C8 moves a fighter's uploads and their sprites' u0, v0
-    /// to its player's place).
-    fn sprite(&self, m: &ee::mem::Mem, id: u32, moved: bool) -> Result<Option<Value>> {
+    /// to its player's place); `with`: another CLUT entry than the definition's.
+    fn sprite(&self, m: &ee::mem::Mem, id: u32, moved: bool, with: Option<i16>) -> Result<Option<Value>> {
         let (tex, clut, [u, v, du, dv, w, h]) = def(m, id);
+        let clut = with.unwrap_or(clut);
         let n = self.tgs.chunks.len() as i16;
         let (Some(k), c) =
             ((tex - self.base >= 0 && tex - self.base < n).then(|| (tex - self.base) as usize), clut - self.base)
@@ -115,10 +118,22 @@ pub fn write(files: &Path, exe: &[u8], rom: &[crate::rom::RomFile], assets: &Pat
     let mut sprites = Map::new();
     for id in 0..IDS {
         for s in &shared {
-            if let Some(v) = s.sprite(&m, id, false)? {
+            if let Some(v) = s.sprite(&m, id, false, None)? {
                 sprites.insert(id.to_string(), v);
             }
         }
+    }
+    let mut glows = Map::new();
+    for clut in [0x2E, 0x30, 0x32] {
+        let mut by = Map::new();
+        for id in 294..=331 {
+            for s in &shared {
+                if let Some(v) = s.sprite(&m, id, false, Some(clut))? {
+                    by.insert(id.to_string(), v);
+                }
+            }
+        }
+        glows.insert(clut.to_string(), by.into());
     }
     let mut fighters = Map::new();
     for chr in FIGHTERS {
@@ -130,9 +145,9 @@ pub fn write(files: &Path, exe: &[u8], rom: &[crate::rom::RomFile], assets: &Pat
             .context("a fighter's HUD sheet is not in ROM_00.BIN")?;
         let block = m.rd32(SHEET_SLOT + 4 * chr).checked_sub(3).context("a fighter's HUD block")?;
         let s = sheet(&format!("chr{chr}"), &path, 103 + 10 * block as i16)?;
-        let pics = (0..5).map(|k| s.sprite(&m, 641 + 5 * block + k, true)).collect::<Result<Option<Vec<_>>>>()?;
+        let pics = (0..5).map(|k| s.sprite(&m, 641 + 5 * block + k, true, None)).collect::<Result<Option<Vec<_>>>>()?;
         fighters.insert(chr.to_string(), pics.context("a fighter's HUD sprites are not its sheet's")?.into());
     }
-    std::fs::write(dir.join("index.json"), serde_json::to_vec(&json!({"sprites": sprites, "fighters": fighters}))?)?;
+    std::fs::write(dir.join("index.json"), serde_json::to_vec(&json!({"sprites": sprites, "fighters": fighters, "glows": glows}))?)?;
     Ok(())
 }
