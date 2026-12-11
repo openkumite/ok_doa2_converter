@@ -670,6 +670,16 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 p.material = Some(g.add_material_mode(&format!("{}", tex.map(|t| format!("tex{t:03}")).unwrap_or("untextured".into())), ti.map(|x| x.0), mode));
                 list.push(p);
             }
+            // the face's morphs, by the glb's vertices
+            let face = match (std::fs::read(cdir.join(format!("{id}.apv"))), node_of.get(&1), model.frames[1]) {
+                (Ok(apv), Some(&head), Some(frame)) => {
+                    let costume: usize = id[3..].parse().unwrap_or(0);
+                    let slots = [0, 2].map(|k| chr::char_index(&id[..3]).and_then(|ch| exe.face_slots(ch, costume, k)));
+                    let shown: Vec<&gltf::Prim> = list.iter().filter(|p| !p.idx.is_empty()).collect();
+                    face_morphs(&apv, slots, &shown, &frame, head as u16)
+                }
+                _ => None,
+            };
             let mesh = g.add_mesh(&id, list);
             let mut ibm: Vec<[f32; 16]> = present.iter().map(|&b| model.frames[b].unwrap().inv().mat4_colmajor()).collect();
             ibm.extend(model.chain_frames.iter().map(|(_, f)| f.inv().mat4_colmajor()));
@@ -744,6 +754,9 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 Some(c)
             }).collect();
             std::fs::write(dir.join(format!("{id}.chains.json")), serde_json::to_vec(&chains)?)?;
+            if let Some(face) = face {
+                std::fs::write(dir.join(format!("{id}.face.json")), serde_json::to_vec(&face)?)?;
+            }
             let thumb = ctx.out.join(format!("images/char/{id}/{id}/{id}_000.png"));
             let mut meta = serde_json::json!({"triangles": tris, "parts": model.parts.len(), "bones": present.len(),
                 "height": (model.height * 100.0).round() / 100.0, "omitted_batches": model.skipped, "animations": n_anim});
@@ -763,6 +776,58 @@ pub fn models(ctx: &Ctx) -> Result<()> {
         }
     });
     Ok(())
+}
+
+/// A costume's face morphs (`<id>.face.json`, kumite_doa2::face): per face channel of its .apv (u32 offsets: +4
+/// channel 0's block, the brows and eyes; +0xC channel 2's, the mouth) the target per expression slot (-1: none) and per
+/// target the glb vertices it moves, `[vertex, dx, dy, dz]`. A block: u32 the targets, the vertices, .., +0xC the base's
+/// offset, +0x10 each target's (i16 x, y, z a vertex, 1/32768, the head's space); 0x236880 adds the targets by their
+/// weights to the base (`frame` the head's bind frame, `joint` its glb joint: a glb vertex on it at a base vertex's
+/// place is that vertex).
+fn face_morphs(apv: &[u8], slots: [Option<Vec<i16>>; 2], prims: &[&crate::gltf::Prim], frame: &crate::character::Frame, joint: u16) -> Option<serde_json::Value> {
+    let u32_at = |o: usize| Some(u32::from_le_bytes(apv.get(o..o + 4)?.try_into().ok()?) as usize);
+    let xyz = |o: usize| -> Option<[f64; 3]> {
+        let c = |k: usize| Some(i16::from_le_bytes(apv.get(o + 2 * k..o + 2 * k + 2)?.try_into().ok()?) as f64 / 32768.0);
+        Some([c(0)?, c(1)?, c(2)?])
+    };
+    // the glb's vertices on the head alone, by their index in the mesh
+    let mut head = Vec::new();
+    let mut base = 0;
+    for p in prims {
+        if let (Some(j), Some(w)) = (&p.joints, &p.weights) {
+            head.extend((0..p.pos.len()).filter(|&i| j[i][0] == joint && w[i][0] == 1.0).map(|i| (base + i, p.pos[i])));
+        }
+        base += p.pos.len();
+    }
+    let mut channels = Vec::new();
+    for ((k, channel), slots) in [(1usize, 0u8), (3, 2)].into_iter().zip(slots) {
+        let (Some(slots), Some(b)) = (slots, u32_at(4 * k).filter(|&b| b as i32 >= 0 && b != 0)) else { continue };
+        let (n, verts, at) = (u32_at(b)?, u32_at(b + 4)?, u32_at(b + 0xC)?);
+        if n > 64 || verts > 4096 {
+            return None;
+        }
+        let places: Vec<Vec<usize>> = (0..verts)
+            .map(|v| {
+                let w = frame.apply(xyz(b + at + 6 * v)?);
+                Some(head.iter().filter(|(_, p)| (0..3).all(|c| (p[c] as f64 - w[c]).abs() < 1e-4)).map(|h| h.0).collect())
+            })
+            .collect::<Option<_>>()?;
+        let targets = (0..n)
+            .map(|t| {
+                let o = b + u32_at(b + 0x10 + 4 * t)?;
+                let mut moved = Vec::new();
+                for (v, at) in places.iter().enumerate() {
+                    let d = frame.rot(xyz(o + 6 * v)?);
+                    if d != [0.0; 3] {
+                        moved.extend(at.iter().map(|&i| serde_json::json!([i, d[0] as f32, d[1] as f32, d[2] as f32])));
+                    }
+                }
+                Some(moved)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        channels.push(serde_json::json!({"channel": channel, "slots": slots, "targets": targets, "found": places.iter().filter(|p| !p.is_empty()).count(), "vertices": verts}));
+    }
+    (!channels.is_empty()).then(|| serde_json::json!({"channels": channels}))
 }
 
 /// Every chunk of a psp as its own mesh node "c<k>" (chunk record index k, in the chunk's own
