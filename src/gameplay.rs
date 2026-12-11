@@ -27,6 +27,8 @@
 //!   "fight"."actions").
 //! - [14] `capsules`, [16] `spheres`: per index a capsule `[x, y, z, x2, y2, z2, r]` / a sphere `[x, y, z, r]` (f32;
 //!   pointers to them, [16]'s to a 0; 0x292440 puts hit shape 15 by the player's +0x48C290 pair).
+//! - [13] `hit_spheres`: per index `[x, y, z, r]` (pointers to them, to a 0): 0x292360 puts the 15 attack spheres by
+//!   the player's +0x48C250 pairs (bin [19]'s) while +0x39 == 1.
 //! - [23] `look`: the head's look programs (0x296A00: script op 0x5A): u32 0 points at the points (`points`: f32 x, y, z
 //!   to the section), u32 n at program n's bytes (`programs`: offsets into `code`, the bytes from the first program to
 //!   the points; null for 0; 0x296BB8 runs them); null when the section's offset is 0 (Zack).
@@ -515,6 +517,7 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "actions": actions,
         "capsules": floats(14, 7, false)?,
         "spheres": floats(16, 4, true)?,
+        "hit_spheres": floats(13, 4, true)?,
         "commands": commands(d, recs(h[1], 4).map(|q| d.u32(q)).collect::<Option<Vec<_>>>()?.into_iter())?,
         "attacks": attacks,
         "hit_parts": hit_parts,
