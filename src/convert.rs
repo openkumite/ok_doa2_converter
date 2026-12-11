@@ -815,6 +815,9 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                     let mut j = c.json.clone();
                     let at = |o: &u32| at_src.get(o).cloned().unwrap_or_default();
                     j["verts"] = serde_json::json!(c.verts.iter().map(|row| row.iter().map(|v| v.iter().flat_map(at).collect::<Vec<_>>()).collect::<Vec<_>>()).collect::<Vec<_>>());
+                    // 0x22CA50's lists: per vertex its glb vertices
+                    let [clear, tris, copy] = c.normals.each_ref().map(|l| l.iter().map(|v| v.iter().map(at).collect::<Vec<_>>()).collect::<Vec<_>>());
+                    j["normals"] = serde_json::json!({"clear": clear, "tris": tris, "copy": copy});
                     j
                 })
                 .collect();
