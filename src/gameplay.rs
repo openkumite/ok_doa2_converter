@@ -2,10 +2,12 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits"}: the executable's command lists (0x5AF398 in
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
+//! gameplay/camera.bin      the camera task's data (`CAMERA_DATA`: its programs, triggers, shakes) as the executable
+//!                          holds it; common.json "camera" {"base", "file"} its address
 //! ```
 //!
 //! A fighter's bin starts with 34 u32 section offsets (relocated to pointers when the game loads it):
@@ -118,6 +120,11 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
 const HIT_TABLES: [(&str, [u32; 6]); 1] =
     [("SLUS_200.71", [0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998])];
+
+/// The camera task 0x217E30's data, per release: (executable, its first address, its end) (doa2core RE.md "Session
+/// 15": the programs 0x4335A4.., the triggers 0x43B7E8.., the shakes 0x3B8CB8; read by address).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+const CAMERA_DATA: [(&str, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x4438E0)];
 
 /// The hits' tables as JSON (`HIT_TABLES`).
 fn hit_tables(e: &Exe, t: [u32; 6]) -> Option<Value> {
@@ -661,10 +668,19 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the hits' tables do not parse")?,
         None => Value::Null,
     };
+    let camera = match CAMERA_DATA.iter().find(|c| c.0 == boot) {
+        Some(&(_, a, b)) => {
+            let e = Exe::new(exe).context("the executable is not an ELF")?;
+            let data: Vec<u8> = (a..b).map(|p| e.byte(p)).collect::<Option<_>>().context("the camera's data is not in the executable")?;
+            std::fs::write(dir.join("camera.bin"), data)?;
+            json!({"base": a, "file": "camera.bin"})
+        }
+        None => Value::Null,
+    };
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera}),
         )?,
     )?;
     Ok(names)
