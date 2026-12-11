@@ -285,7 +285,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
     use std::collections::BTreeMap;
     let mut g = gltf::Gltf::default();
     let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
-    let mut mats: BTreeMap<(Option<u32>, bool, bool), usize> = BTreeMap::new();
+    let mut mats: BTreeMap<(Option<u32>, bool, bool, bool), usize> = BTreeMap::new();
     let mut prims: BTreeMap<(usize, usize, Option<[u32; 9]>), gltf::Prim> = BTreeMap::new();
     let mut tris = 0;
     let mut seen = std::collections::HashMap::new();
@@ -293,7 +293,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
         let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
         let blend = c.blend;
         let prelit = c.mode == 2;
-        let key = (tex, blend, prelit);
+        let key = (tex, blend, prelit, c.fog);
         let mat = *mats.entry(key).or_insert_with(|| {
             let ti = tex.map(|t| {
                 *tex_ids.entry(t).or_insert_with(|| {
@@ -303,7 +303,12 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
             });
             let mode = if blend { "BLEND" } else if ti.map(|x| x.1).unwrap_or(false) { "MASK" } else { "OPAQUE" };
             let label = match tex { Some(t) => format!("tex{t:03}"), None => "untextured".into() };
-            g.add_material_mode(&label, ti.map(|x| x.0), mode)
+            let m = g.add_material_mode(&label, ti.map(|x| x.0), mode);
+            // (fogged: material extras "fog", as Tekken Tag's arenas'; the fog itself is the stage's, common.json)
+            if c.fog {
+                g.materials[m]["extras"] = serde_json::json!({"fog": 1});
+            }
+            m
         });
         // a primitive per chunk and, for a lit batch, per VU1 lighting (extras "doa2_light" as the fighters' parts,
         // character.md 12): the stages' code shows, hides and moves chunks one by one

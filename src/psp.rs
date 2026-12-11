@@ -29,6 +29,8 @@ pub struct Chunk {
     pub gs3: u32,
     /// alpha blending enabled (PRIM.ABE of the strip GIF tags, i.e. what the GS actually uses)
     pub blend: bool,
+    /// fogged (PRIM.FGE of its strips' GIF tags: the GS mixes the fog colour in by the VU's F)
+    pub fog: bool,
     pub sphere: [f32; 4],
     /// the VU1 program's lighting (character.md 11; the same in every packet of a batch): the highlight's and the
     /// lights' scales (qw0 z, w), the colour scale (qw2, 128 = 1) and the highlight's colour (qw3 x, y, z)
@@ -178,6 +180,8 @@ fn consume(buf: &[[u8; 16]], srcs: &[u32], c: &mut Chunk) {
         if prim & 0x40 != 0 {
             c.blend = true;
         }
+        // shortcut: a batch fogged when any of its strips is (FGE is per strip); upgrade: split the batch by it
+        c.fog |= prim & 0x20 != 0;
         // tag hi dword: low half = winding bit (1: counter-clockwise around the normals,
         // 0: stored flipped); high half = vertices actually sent (NLOOP + swap flags).
         let flip = w(q, 3) & 1 == 0;
