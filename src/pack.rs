@@ -167,9 +167,9 @@ const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 
 /// `assets/stage_data/`: each stage's `sNN_dat.bin` as on the disc (+0x10.. its ground grid: u16 rows, the low 12 bits
 /// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
-/// "max", "rows", "row", "grid", "edges", "points", "edge_list"} or {"flat"}], "vs": true}}, the values 0x3053B8 sets,
-/// run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls); "vs": an arena of VERSUS's stage
-/// list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC).
+/// "max", "rows", "row", "grid", "edges", "points", "edge_list"} or {"flat"}], "vs": true, "storm"}}, the values
+/// 0x3053B8 sets, run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls); "vs": an arena of
+/// VERSUS's stage list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC); "storm": stage 38's draw tables (`storm`).
 fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     if boot != GROUND.0 {
         return Ok(());
@@ -191,10 +191,28 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
         if vs.contains(&id) {
             entry["vs"] = json!(true);
         }
+        if id == 38 {
+            entry["storm"] = storm(&m);
+        }
         index.insert(format!("stage{id:02}"), entry);
     }
     std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
+}
+
+/// Stage 38's draw tables (0x360790 by the frames its task counts, `kumite_doa2::stage::Storm`): "swing" the four
+/// 120-frame curves the arms' pointers [5F7B50..5C] start at (0x5F62C0 / 0x5F64A0 turns about x, 0x5F6680 a height,
+/// 0x5F6860 a turn about y), "beat" 0x5F6A40 (60 turns about x), the intro smoke's 120 places 0x5F6B30 (x, y, z of
+/// 16 bytes) and turns about x 0x5F72B0.
+fn storm(m: &ee::mem::Mem) -> Value {
+    let i = |a: u32, n: u32| (0..n).map(|k| m.rd32(a + 4 * k) as i32).collect::<Vec<_>>();
+    let f = |a: u32| f32::from_bits(m.rd32(a));
+    json!({
+        "swing": [i(0x5F62C0, 120), i(0x5F64A0, 120), (0..120).map(|k| f(0x5F6680 + 4 * k)).collect::<Vec<_>>(), i(0x5F6860, 120)],
+        "beat": i(0x5F6A40, 60),
+        "smoke": (0..120).map(|k| [0, 4, 8].map(|o| f(0x5F6B30 + 16 * k + o))).collect::<Vec<_>>(),
+        "smoke_turn": i(0x5F72B0, 120),
+    })
 }
 
 /// The stages' walls their draw code shows by the eye (`convert::stage_lists`' wall records) as {"chunk", "point",
