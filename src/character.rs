@@ -38,6 +38,10 @@ const NO_TABLE_ENTRY: [&str; 1] = ["kas08"];
 
 /// The face channels' tables per release: channel 0's and 2's (the slots' targets, the targets' count) per character.
 const FACE_SLOTS: [(&str, [[u32; 2]; 2]); 1] = [("SLUS_200.71", [[0x479D68, 0x479AE8], [0x479DE8, 0x479B68]])];
+/// The chests' springs' coefficients per release (0x234178): per character a pointer (0: none) to 16 bytes a costume.
+const CHEST_SPRINGS: [(&str, u32); 1] = [("SLUS_200.71", 0x466340)];
+/// The hands' tables per release (0x239858 / 0x239948): channel 5's and 6's (the poses, the targets' count) per character.
+const HAND_POSES: [(&str, [[u32; 2]; 2]); 1] = [("SLUS_200.71", [[0x479EE8, 0x479C68], [0x479E68, 0x479BE8]])];
 
 pub fn char_index(prefix: &str) -> Option<usize> {
     Some(match prefix {
@@ -229,6 +233,29 @@ impl Exe {
             }
         }
         out
+    }
+    /// A costume's chest spring's 4 f32 coefficients (none: 0).
+    pub fn chest_spring(&self, ch: usize, costume: usize) -> [f32; 4] {
+        let at = CHEST_SPRINGS.iter().find(|t| t.0 == self.release.0).and_then(|t| self.u32(t.1 + 4 * ch as u32)).filter(|&a| a != 0);
+        std::array::from_fn(|i| at.and_then(|a| self.f32(a + 16 * costume as u32 + 4 * i as u32)).unwrap_or(0.0) as f32)
+    }
+    /// A costume's hand (0: channel 5's, 1: channel 6's) poses and its targets' count: per pose 0..22 its targets in
+    /// turn (none: the hand at rest), 0x239858 / 0x239948.
+    pub fn hand_poses(&self, ch: usize, costume: usize, hand: usize) -> Option<(Vec<Vec<i16>>, i16)> {
+        let t = HAND_POSES.iter().find(|t| t.0 == self.release.0)?.1[hand.min(1)];
+        let i16_at = |va: u32| Some(i16::from_le_bytes(self.d.get(self.off(va)?..self.off(va)? + 2)?.try_into().ok()?));
+        let count = i16_at(self.u32(t[1] + 4 * ch as u32)? + 2 * costume as u32)?;
+        let at = self.u32(self.u32(t[0] + 4 * ch as u32)? + 4 * costume as u32)?;
+        let poses = (0..23u32)
+            .map(|k| {
+                let n = i16_at(at + 8 * k)?.clamp(0, 64) as u32;
+                match self.u32(at + 8 * k + 4)? {
+                    0 => Some(vec![]),
+                    keys => (0..n).map(|i| i16_at(keys + 2 * i)).collect(),
+                }
+            })
+            .collect::<Option<_>>()?;
+        Some((poses, count))
     }
     /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
     pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
@@ -510,6 +537,9 @@ pub struct Model {
     pub chain_frames: Vec<(usize, Frame)>,
     /// per chain its first node's joint (an index in `chain_frames`) and its fields (`ChainRec::json`)
     pub chains: Vec<(usize, serde_json::Value)>,
+    /// per part (the costume list's 0xFE: 0..14) its chunk record and that record's file offset (the game's part buffer,
+    /// 0x533170, is the loaded record: its vertex `d` the qword at offset + 16d)
+    pub part_chunks: Vec<(usize, u32)>,
 }
 
 /// 0x2371F0 at the costume's load: each material record (`own`, its values `from`) sets the VU1 lighting of batch
@@ -794,7 +824,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
             None => skipped += 1,
         }
     }
-    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains })
+    let part_chunks = lists.as_ref().map(|l| l[&0xFE].iter().filter_map(|&c| Some((usize::from(c), u32::try_from(*p.offs.get(usize::from(c))?).ok()?))).collect()).unwrap_or_default();
+    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks })
 }
 
 // ---------------------------------------------------------------- animation baking
