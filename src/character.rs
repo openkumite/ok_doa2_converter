@@ -270,14 +270,6 @@ impl Exe {
         }
         Some(slots)
     }
-    /// The game's costume number of the character's `rank`th file.
-    pub fn costume_of(&self, ch: usize, rank: usize) -> Option<usize> {
-        let slots = self.costume_slots(ch)?;
-        let mut sorted = slots.clone();
-        sorted.sort();
-        let pl = *sorted.get(rank)?;
-        slots.iter().position(|&s| s == pl)
-    }
     /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
     pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
         let mut slots = self.costume_slots(ch)?;
@@ -625,7 +617,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
             .collect();
         folders.sort();
         let rank = folders.iter().position(|f| *f == cid).unwrap_or(0);
-        costume = exe.costume_of(ch, rank);
+        costume = exe.costume_of(ch, &cid);
         exe.costume_lists(ch, rank)
     };
 
