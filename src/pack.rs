@@ -17,6 +17,7 @@
 //!                                  {"stageNN": {"file", "ground"}} (`grounds`)
 //! assets/audio/                    the sound banks' samples, the streamed sounds, the VS music and sound.json
 //!                                  (`sound`)
+//! assets/hud/                      the fight HUD's pictures and sprite definitions (`hud`; USA only)
 //! ```
 //!
 //! The fingerprint (FNV-1a 64 of every file's path and bytes, by path) names the conversion.
@@ -29,12 +30,12 @@ use std::path::{Path, PathBuf};
 
 pub const KIND: &str = "doa2";
 /// The pack's layout and content version (the engine asks to convert again when it is older).
-pub const FORMAT: i64 = 4;
+pub const FORMAT: i64 = 5;
 /// The folder of the files the game reads (its game root).
 pub const ASSETS: &str = "assets";
 
-/// The ROM_00.BIN members the pack is made from: the fighters, their motions, the stages and the sounds.
-const NEEDED: [&str; 4] = ["dat/char/", "dat/stage/", "bin/", "sound/"];
+/// The ROM_00.BIN members the pack is made from: the fighters, their motions, the stages, the sounds and the HUD.
+const NEEDED: [&str; 5] = ["dat/char/", "dat/stage/", "bin/", "sound/", "dat/sprite/game/"];
 
 /// The release (`character::RELEASES`) whose executable `SYSTEM.CNF`'s `BOOT2 = cdrom0:\SLUS_200.71;1` names; any
 /// other is refused (another release's addresses would read garbage).
@@ -113,6 +114,10 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     grounds(&ctx.src, &exe, boot, &assets)?;
     log("[doa2] sounds and music");
     crate::sound::write(&ctx.src, &files, &exe, boot, &assets)?;
+    if boot == GROUND.0 {
+        log("[doa2] the fight HUD");
+        crate::hud::write(&ctx.src, &exe, &files, &assets)?;
+    }
 
     let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
     let names = |kind: &str| -> Vec<Value> {
@@ -167,7 +172,7 @@ const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 
 /// `assets/stage_data/`: each stage's `sNN_dat.bin` as on the disc (+0x10.. its ground grid: u16 rows, the low 12 bits
 /// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
-/// "max", "rows", "row", "grid", "edges", "points", "edge_list"} or {"flat"}], "vs": true, "storm"}}, the values
+/// "max", "rows", "row", "grid", "edges", "points", "edge_list", "level"} or {"flat"}], "vs": true, "storm"}}, the values
 /// 0x3053B8 sets, run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls); "vs": an arena of
 /// VERSUS's stage list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC); "storm": stage 38's draw tables (`storm`).
 fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
@@ -248,17 +253,15 @@ fn ground(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<Value> {
         if pc == BACK {
             let f = |a: u32| f64::from(c.m.rf32(GROUND.2 + a));
             let grid = c.m.rd32(GROUND.2 + 0x24);
-            // (no grid: 0x305668 gives 1, or [64B8F0] on stage 14; stage 2 has a grid but 0x305668 / 0x3059A8 take
-            // it as flat at base + 1)
+            // (no grid: 0x305668 gives 1, or [64B8F0] on stage 14; stage 2 has a grid (walls, attributes, 0x305848)
+            // but 0x305668 / 0x3059A8 take it as level at base + 1: "level")
             return Ok(if grid == 0 {
                 json!({"flat": if id == 14 { f64::from(c.m.rf32(0x64B8F0)) } else { 1.0 }})
-            } else if id == 2 {
-                json!({"flat": c.m.rf32(GROUND.2 + 4) + 1.0})
             } else {
                 json!({"cell": f(0), "base": f(4), "min": [f(8), f(0xC)], "max": [f(0x10), f(0x14)],
                     "rows": c.m.rd32(GROUND.2 + 0x18), "row": c.m.rd32(GROUND.2 + 0x1C), "grid": grid.wrapping_sub(FILE),
                     "edges": c.m.rd32(GROUND.2 + 0x20), "points": c.m.rd32(GROUND.2 + 0x28).checked_sub(FILE),
-                    "edge_list": c.m.rd32(GROUND.2 + 0x2C).checked_sub(FILE)})
+                    "edge_list": c.m.rd32(GROUND.2 + 0x2C).checked_sub(FILE), "level": id == 2})
             });
         }
         let ins = c.fetch(pc);

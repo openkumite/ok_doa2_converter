@@ -36,6 +36,13 @@ pub fn exe_in(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 const NO_TABLE_ENTRY: [&str; 1] = ["kas08"];
 
+/// The face channels' tables per release: channel 0's and 2's (the slots' targets, the targets' count) per character.
+const FACE_SLOTS: [(&str, [[u32; 2]; 2]); 1] = [("SLUS_200.71", [[0x479D68, 0x479AE8], [0x479DE8, 0x479B68]])];
+/// The chests' springs' coefficients per release (0x234178): per character a pointer (0: none) to 16 bytes a costume.
+const CHEST_SPRINGS: [(&str, u32); 1] = [("SLUS_200.71", 0x466340)];
+/// The hands' tables per release (0x239858 / 0x239948): channel 5's and 6's (the poses, the targets' count) per character.
+const HAND_POSES: [(&str, [[u32; 2]; 2]); 1] = [("SLUS_200.71", [[0x479EE8, 0x479C68], [0x479E68, 0x479BE8]])];
+
 pub fn char_index(prefix: &str) -> Option<usize> {
     Some(match prefix {
         "zac" => 0, "tin" => 1, "jan" => 2, "kte" => 3, "ryu" => 4, "kas" => 5, "gen" => 6, "hik" => 7, "bay" => 8,
@@ -167,6 +174,15 @@ impl Exe {
         }
         Some(t)
     }
+    /// A costume's face channel's (0: the brows and eyes, 2: the mouth) target per expression slot, -1 for none
+    /// (0x238EC0 / 0x239588 take the tables `FACE_SLOTS` per character and costume: 24 i16, and the targets' count).
+    pub fn face_slots(&self, ch: usize, costume: usize, channel: usize) -> Option<Vec<i16>> {
+        let t = FACE_SLOTS.iter().find(|t| t.0 == self.release.0)?.1[if channel == 0 { 0 } else { 1 }];
+        let i16_at = |va: u32| Some(i16::from_le_bytes(self.d.get(self.off(va)?..self.off(va)? + 2)?.try_into().ok()?));
+        let count = i16_at(self.u32(t[1] + 4 * ch as u32)? + 2 * costume as u32)?;
+        let at = self.u32(self.u32(t[0] + 4 * ch as u32)? + 4 * costume as u32)?;
+        (0..24).map(|k| i16_at(at + 2 * k).map(|i| if (0..count).contains(&i) { i } else { -1 })).collect()
+    }
     /// The folder (`zac01`) of character `ch`'s costume `c` (0x2EF710's table; none for SLPS_250.26).
     pub fn costume_folder(&self, ch: usize, c: usize) -> Option<String> {
         let &(_, table, paths) = COSTUME_FILES.iter().find(|t| t.0 == self.release.0)?;
@@ -218,8 +234,31 @@ impl Exe {
         }
         out
     }
-    /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
-    pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
+    /// A costume's chest spring's 4 f32 coefficients (none: 0).
+    pub fn chest_spring(&self, ch: usize, costume: usize) -> [f32; 4] {
+        let at = CHEST_SPRINGS.iter().find(|t| t.0 == self.release.0).and_then(|t| self.u32(t.1 + 4 * ch as u32)).filter(|&a| a != 0);
+        std::array::from_fn(|i| at.and_then(|a| self.f32(a + 16 * costume as u32 + 4 * i as u32)).unwrap_or(0.0) as f32)
+    }
+    /// A costume's hand (0: channel 5's, 1: channel 6's) poses and its targets' count: per pose 0..22 its targets in
+    /// turn (none: the hand at rest), 0x239858 / 0x239948.
+    pub fn hand_poses(&self, ch: usize, costume: usize, hand: usize) -> Option<(Vec<Vec<i16>>, i16)> {
+        let t = HAND_POSES.iter().find(|t| t.0 == self.release.0)?.1[hand.min(1)];
+        let i16_at = |va: u32| Some(i16::from_le_bytes(self.d.get(self.off(va)?..self.off(va)? + 2)?.try_into().ok()?));
+        let count = i16_at(self.u32(t[1] + 4 * ch as u32)? + 2 * costume as u32)?;
+        let at = self.u32(self.u32(t[0] + 4 * ch as u32)? + 4 * costume as u32)?;
+        let poses = (0..23u32)
+            .map(|k| {
+                let n = i16_at(at + 8 * k)?.clamp(0, 64) as u32;
+                match self.u32(at + 8 * k + 4)? {
+                    0 => Some(vec![]),
+                    keys => (0..n).map(|i| i16_at(keys + 2 * i)).collect(),
+                }
+            })
+            .collect::<Option<_>>()?;
+        Some((poses, count))
+    }
+    /// A character's costume lists in the game's costume order (the files' order is theirs by address).
+    fn costume_slots(&self, ch: usize) -> Option<Vec<u32>> {
         let pc = self.u32(self.release.3 + 4 * ch as u32)?;
         let mut slots = vec![];
         for k in 0..16 {
@@ -229,6 +268,11 @@ impl Exe {
             }
             slots.push(pl);
         }
+        Some(slots)
+    }
+    /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
+    pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
+        let mut slots = self.costume_slots(ch)?;
         slots.sort();
         let pl = *slots.get(rank)?;
         if self.u32(pl)? != 0xFF00_0000 {
@@ -539,6 +583,12 @@ pub struct Model {
     pub chain_frames: Vec<(usize, Frame)>,
     /// per chain its first node's joint (an index in `chain_frames`) and its fields (`ChainRec::json`)
     pub chains: Vec<(usize, serde_json::Value)>,
+    /// per part (the costume list's 0xFE: 0..14) its chunk record and that record's file offset (the game's part buffer,
+    /// 0x533170, is the loaded record: its vertex `d` the qword at offset + 16d)
+    pub part_chunks: Vec<(usize, u32)>,
+    /// the game's costume number of this file (its list's place in the character's table; Zack's, Gen Fu's and Lei
+    /// Fang's do not follow the file numbers: zac01 is costume 0); none: no list
+    pub costume: Option<usize>,
 }
 
 /// 0x2371F0 at the costume's load: each material record (`own`, its values `from`) sets the VU1 lighting of batch
@@ -597,6 +647,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let t = exe.skeleton_offsets(ch).context("skeleton table")?;
     let mut frames = bind_skeleton(&t);
 
+    let mut costume = None;
     let lists = if NO_TABLE_ENTRY.contains(&cid.as_str()) {
         None
     } else {
@@ -607,6 +658,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
             .collect();
         folders.sort();
         let rank = folders.iter().position(|f| *f == cid).unwrap_or(0);
+        costume = exe.costume_of(ch, &cid);
         exe.costume_lists(ch, rank)
     };
 
@@ -770,6 +822,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let mut top = 0.0f64;
     for c in p.chunks {
         if let Some(on) = chain_parts.get(&c.index) {
+            // the chunk's chains all write their vertices into its one buffer (Tina's fringes: 9 to a chunk), drawn once
+            let mut moved: Option<Part> = None;
             for &(j, rec) in on {
                 let part = match rec.and_then(|i| recs.get(i)) {
                     // the moved chunk: its vertices at their nodes, the rest where the chain's bone draws it (at the
@@ -777,7 +831,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
                     Some(r) => {
                         let Some(bf) = frames[r.bone] else { continue };
                         let base = p.offs.get(c.index).copied().unwrap_or(0) as u32;
-                        let mut deform = HashMap::new();
+                        let mut deform = moved.take().map(|m| m.deform).unwrap_or_default();
                         for (n, group) in r.verts.iter().enumerate() {
                             for (at, places) in group {
                                 for &o in places {
@@ -791,13 +845,20 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
                             }
                         }
                         let at = if r.draw.first() == Some(&0xFFFF) { r.attach } else { [0.0; 3] };
-                        Part { chunk: c.clone(), bone: r.bone, frame: bf.then(&Frame::at(at)), skin: HashMap::new(), deform }
+                        moved = Some(Part { chunk: c.clone(), bone: r.bone, frame: bf.then(&Frame::at(at)), skin: HashMap::new(), deform });
+                        continue;
                     }
                     None => match chain_frames.get(j) {
                         Some(&(_, f)) => Part { chunk: c.clone(), bone: NBONES + j, frame: f, skin: HashMap::new(), deform: HashMap::new() },
                         None => continue,
                     },
                 };
+                for v in &part.chunk.verts {
+                    top = top.max(part.frame.apply(v.pos.map(|x| x as f64))[1]);
+                }
+                parts.push(part);
+            }
+            if let Some(part) = moved {
                 for v in &part.chunk.verts {
                     top = top.max(part.frame.apply(v.pos.map(|x| x as f64))[1]);
                 }
@@ -829,7 +890,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
             None => skipped += 1,
         }
     }
-    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains })
+    let part_chunks = lists.as_ref().map(|l| l[&0xFE].iter().filter_map(|&c| Some((usize::from(c), u32::try_from(*p.offs.get(usize::from(c))?).ok()?))).collect()).unwrap_or_default();
+    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks, costume })
 }
 
 // ---------------------------------------------------------------- animation baking
@@ -981,6 +1043,19 @@ mod tests {
     }
 
     /// Prints posed frames for cross-checking against docs/formats/pose_ref.py (MOT_FILE + EXE).
+    #[test]
+    fn chains_sharing_a_chunk_draw_it_once() {
+        // tin00 (TIN00_DIR its folder): 9 fringe chains a forearm write into one chunk; each batch of it is drawn once
+        let (Ok(exe), Ok(dir)) = (std::env::var("EXE"), std::env::var("TIN00_DIR")) else { return };
+        let exe = super::Exe::load(std::path::Path::new(&exe)).unwrap();
+        let m = super::assemble(&exe, std::path::Path::new(&dir)).unwrap();
+        let mut batches: Vec<_> = m.parts.iter().filter(|p| !p.deform.is_empty()).map(|p| (p.chunk.index, p.chunk.sub)).collect();
+        let n = batches.len();
+        batches.sort();
+        batches.dedup();
+        assert_eq!((batches.len(), n), (n, 42));
+    }
+
     #[test]
     fn pose_crosscheck() {
         let (Ok(mot), Ok(exe)) = (std::env::var("MOT_FILE"), std::env::var("EXE")) else { return };

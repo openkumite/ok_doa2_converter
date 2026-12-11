@@ -1,8 +1,8 @@
 //! The fight data of `bin/<fighter>.bin` and the executable as JSON (`assets/gameplay/`, doa2core RE.md "Phase 3"):
 //!
 //! ```text
-//! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round", "cpu", "light", "costumes"}: the executable's command lists (0x5AF398 in
+//! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*", "faces"}
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round", "cpu", "light", "faces", "costumes"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -176,7 +176,11 @@ const LIGHT_TABLES: [(&str, [u32; 3]); 1] = [("SLUS_200.71", [0x5CA3C0, 0x5B1E30
 fn light_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
     let f = |a: u32| Some(f32::from_bits(e.u32(a)?));
     let v3 = |a: u32| Some([f(a)?, f(a + 4)?, f(a + 8)?]);
-    let light = |r: u32| Some(json!({"type": e.u16(r)?, "ambient": v3(r + 4)?, "colour": v3(r + 0x10)?, "pitch": e.u32(r + 0x1C)?, "yaw": e.u32(r + 0x20)?, "point": v3(r + 0x24)?}));
+    let light = |r: u32| {
+        Some(
+            json!({"type": e.u16(r)?, "ambient": v3(r + 4)?, "colour": v3(r + 0x10)?, "pitch": e.u32(r + 0x1C)?, "yaw": e.u32(r + 0x20)?, "point": v3(r + 0x24)?}),
+        )
+    };
     Some(json!({
         "stages": (0..STAGES).map(|s| (0..3).map(|i| light(t[0] + 0x90 * s + 0x30 * i)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
         "chr": (0..CHARACTERS).map(|c| e.byte(t[1] + c)).collect::<Option<Vec<u8>>>()?,
@@ -661,6 +665,25 @@ fn words16(b: &[u8]) -> Vec<i16> {
     b.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect()
 }
 
+/// A costume's `.dat` part 2 kind 5 record (0x231BA8's wings: two of 3 bones, the second mirrored), or None: its
+/// frames (+0), the rest angles (+4: per bone x, y, z), per bone its keys (+8 / +0xC / +0x10: x, y, z a frame) and its
+/// place in the bone before (+0x18: f32 x, y, z, 0x10 bytes each). The draw nodes (+0x14) are left out.
+fn wings(d: &[u8]) -> Option<Value> {
+    let base = d.u32(4)?;
+    let r = (0..).map_while(|i| d.u32(base + 8 * i).filter(|t| t & 0xFF != 0xFF).map(|t| (t, i))).find(|(t, _)| t & 0xFF == 5)?;
+    let r = base + d.u32(base + 8 * r.1 + 4)?;
+    let (frames, at) = (d.u32(r)?, |k: u32| Some(base + d.u32(r + k)?));
+    let angles = |a: u32, n: u32| Some(words16(d.get(a as usize..(a + 6 * n) as usize)?).chunks(3).map(|c| c.to_vec()).collect::<Vec<_>>());
+    let f = |a: u32| Some(f32::from_bits(d.u32(a)?));
+    let places = (0..3).map(|i| Some(vec![f(at(0x18)? + 16 * i)?, f(at(0x18)? + 16 * i + 4)?, f(at(0x18)? + 16 * i + 8)?])).collect::<Option<Vec<_>>>()?;
+    Some(json!({
+        "frames": frames,
+        "rest": angles(at(4)?, 3)?,
+        "keys": [angles(at(8)?, frames)?, angles(at(0xC)?, frames)?, angles(at(0x10)?, frames)?],
+        "places": places,
+    }))
+}
+
 /// The JSON of a fighter's bin (one with command lists); None when it does not parse.
 fn fighter(d: &[u8]) -> Option<Value> {
     let h: [u32; 34] = (0..34).map(|i| d.u32(4 * i)).collect::<Option<Vec<_>>>()?.try_into().ok()?;
@@ -769,6 +792,11 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "b4": (0..256).map(|i| (0..32).map(|k| d.byte(h[4] + 32 * i + k).unwrap_or(0)).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "actions_b": recs(h[8], 16).map(|p| d.get(p as usize..p as usize + 16)).collect::<Option<Vec<_>>>()?,
         "scripts": scripts(d, h[21], 1024, end(h[21]))?,
+        // [24]: the fighter's own voices' faces (0x23B1F0's voices 8.. by 0x2AEC10 slot 0x18): u32 count, pointer to
+        // a pointer per voice (null when the offset is 0)
+        "faces": if h[24] == 0 { json!([]) } else { (0..d.u32(h[24])?).map(|i| face_voice(d, d.u32(d.u32(h[24] + 4)? + 4 * i)?)).collect::<Option<Vec<_>>>()?.into() },
+        // (their key lists' file offsets, for the tests to name the game's key pointers 0x667EB8 / 0x6682B8 +0)
+        "faces_at": if h[24] == 0 { json!([]) } else { (0..d.u32(h[24])?).map(|i| face_at(d, d.u32(d.u32(h[24] + 4)? + 4 * i)?)).collect::<Option<Vec<_>>>()?.into() },
         "frames": recs(h[20], 12)
             .map(|p| (0..6).map(|i| Some(u16::from_le_bytes([d.byte(p + 2 * i)?, d.byte(p + 2 * i + 1)?]))).collect())
             .collect::<Option<Vec<Vec<u16>>>>()?,
@@ -781,6 +809,56 @@ fn fighter(d: &[u8]) -> Option<Value> {
         // the CPU's data (0x2040C8..): [29] and [9] (its pointers, relocated by the game, are file offsets here)
         "ai": {"base": h[29], "nine": h[9], "bytes": d.get(h[29] as usize..end(h[9]) as usize)?},
     }))
+}
+
+/// The voice task's face tables 0x23B1F0 reads, per release: (executable, [64E2B0]: four (count, pointer) pairs: the
+/// voices 0.. (common), 0x2F00.., 0x7F00.. (per voice a pointer per voice language [491158]) and 0x3F00..).
+const FACE_TABLES: [(&str, u32); 1] = [("SLUS_200.71", 0x64E2B0)];
+
+/// A voice's faces (0x23B1F0): its record's pointers, channel 0's (the brows and eyes, 0x2389C8) and channel 2's (the
+/// mouth, 0x239098) keys, 8 bytes each `[slot, frames, weight]` up to one of 0 frames (with it); null: none.
+fn face_voice(m: &(impl Mem + ?Sized), r: u32) -> Option<Value> {
+    let keys = |mut p: u32| -> Option<Value> {
+        if p == 0 {
+            return Some(Value::Null);
+        }
+        let mut k = Vec::new();
+        loop {
+            let frames = m.u16(p + 2)? as i16;
+            k.push(json!([m.u16(p)? as i16, frames, f32::from_bits(m.u32(p + 4)?)]));
+            if frames == 0 || k.len() >= 256 {
+                return Some(json!(k));
+            }
+            p += 8;
+        }
+    };
+    Some(json!([keys(m.u32(r)?)?, keys(m.u32(r + 4)?)?]))
+}
+
+/// A voice record's key lists' addresses, channel 0's and 2's (0: none).
+fn face_at(m: &(impl Mem + ?Sized), r: u32) -> Option<[u32; 2]> {
+    if r == 0 {
+        return Some([0, 0]);
+    }
+    Some([m.u32(r)?, m.u32(r + 4)?])
+}
+
+/// The face tables (`FACE_TABLES`) as JSON: {"common", "x2f00", "x3f00": a voice's faces each, "x7f00": per voice
+/// its faces in both languages}.
+fn face_tables(e: &Exe, t: u32) -> Option<Value> {
+    let list = |k: u32| -> Option<Vec<Value>> { (0..e.u32(t + 8 * k)?).map(|i| face_voice(e, e.u32(e.u32(t + 8 * k + 4)? + 4 * i)?)).collect() };
+    let x7f00 = (0..e.u32(t + 16)?).map(|i| {
+        let r = e.u32(t + 20)? + 8 * i;
+        Some(json!([face_voice(e, e.u32(r)?)?, face_voice(e, e.u32(r + 4)?)?]))
+    });
+    // (their key lists' addresses as the lists, for the tests)
+    let at = |k: u32| -> Option<Vec<[u32; 2]>> { (0..e.u32(t + 8 * k)?).map(|i| face_at(e, e.u32(e.u32(t + 8 * k + 4)? + 4 * i)?)).collect() };
+    let at7 = (0..e.u32(t + 16)?).map(|i| {
+        let r = e.u32(t + 20)? + 8 * i;
+        Some([face_at(e, e.u32(r)?)?, face_at(e, e.u32(r + 4)?)?])
+    });
+    let at = json!({"common": at(0)?, "x2f00": at(1)?, "x3f00": at(3)?, "x7f00": at7.collect::<Option<Vec<_>>>()?});
+    Some(json!({"common": list(0)?, "x2f00": list(1)?, "x3f00": list(3)?, "x7f00": x7f00.collect::<Option<Vec<_>>>()?, "at": at}))
 }
 
 /// Writes `out/gameplay/*.json` from the bins in `files/bin/` and the executable `exe` (named `boot`); returns the
@@ -798,7 +876,14 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
         if name == "anime_cm" || d.u32(4) == Some(0) {
             continue;
         }
-        let v = fighter(&d).with_context(|| format!("bin/{name}.bin: the fight data does not parse"))?;
+        let mut v = fighter(&d).with_context(|| format!("bin/{name}.bin: the fight data does not parse"))?;
+        // (the costumes' files go by the character's prefix: tengu's are tng00, tng01..)
+        const PREFIXES: [&str; 19] = ["zac", "tin", "jan", "kte", "ryu", "kas", "gen", "hik", "bay", "bas", "mam", "lei", "aya", "wba", "lor", "tng", "yti", "pdg", "sam"];
+        let pre = PREFIXES.into_iter().find(|p| crate::character::motion_files(p).iter().any(|m| name.starts_with(m))).unwrap_or(&name);
+        v["wings"] = (0..)
+            .map_while(|k| std::fs::read(files.join(format!("dat/char/{pre}{k:02}/{pre}{k:02}.dat"))).ok())
+            .map(|d| wings(&d).unwrap_or(Value::Null))
+            .collect();
         std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&v)?)?;
         names.push(name);
     }
@@ -855,7 +940,10 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
     let cpu = match CPU_DATA.iter().find(|c| c.0 == boot) {
         Some((_, blocks)) => {
             let e = Exe::new(exe).context("the executable is not an ELF")?;
-            let blocks = blocks.iter().map(|&(a, b)| Some(json!([a, (a..b).map(|p| e.byte(p)).collect::<Option<Vec<u8>>>()?]))).collect::<Option<Vec<_>>>();
+            let blocks = blocks
+                .iter()
+                .map(|&(a, b)| Some(json!([a, (a..b).map(|p| e.byte(p)).collect::<Option<Vec<u8>>>()?])))
+                .collect::<Option<Vec<_>>>();
             json!({"blocks": blocks.context("the CPU's data is not in the executable")?})
         }
         None => Value::Null,
@@ -870,6 +958,11 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .context("the light tables do not parse")?,
         None => Value::Null,
     };
+    let faces = match FACE_TABLES.iter().find(|c| c.0 == boot) {
+        Some(&(_, t)) => face_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the face tables do not parse")?,
+        None => Value::Null,
+    };
     // per character id (0..24) its costumes' folders (0x2EF710's table; none for SLPS_250.26)
     let costumes = crate::character::RELEASES
         .iter()
@@ -880,7 +973,7 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round, "cpu": cpu, "light": light, "costumes": costumes}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round, "cpu": cpu, "light": light, "faces": faces, "costumes": costumes}),
         )?,
     )?;
     Ok(names)

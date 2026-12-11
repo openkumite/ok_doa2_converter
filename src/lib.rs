@@ -4,6 +4,7 @@
 //! error).
 
 pub mod gameplay;
+pub mod hud;
 pub mod pack;
 pub mod sound;
 #[rustfmt::skip]

@@ -416,6 +416,10 @@ pub fn write_record(js: &mut Js, p: &Prim, gs: &Gs, paths: &[String]) {
         if own.is_none() {
             js.key("tbp");
             js.int((tex0 & 0x3fff) as i64);
+            js.key("psm");
+            js.int(((tex0 >> 20) & 0x3f) as i64);
+            js.key("cbp");
+            js.int(((tex0 >> 37) & 0x3fff) as i64);
         }
         if matches!((tex0 >> 20) & 0x3f, 0x13 | 0x14 | 0x1b | 0x24 | 0x2c) {
             let co = gs.vram.get(&(((tex0 >> 37) & 0x3fff) as u32)).copied().flatten();
