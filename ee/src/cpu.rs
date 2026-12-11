@@ -199,6 +199,8 @@ pub enum Op {
     VMove,
     VMr32,
     VLqi,
+    VSqi,
+    VSqd,
     VMemErr,
     VDiv,
     VSqrt,
@@ -714,7 +716,9 @@ impl Cpu {
             0x30 => mk(Op::VMove, 0),
             0x31 => mk(Op::VMr32, 0),
             0x34 => mk(Op::VLqi, 0),
-            0x35..=0x37 => mk(Op::VMemErr, 0),
+            0x35 => mk(Op::VSqi, 0),
+            0x37 => mk(Op::VSqd, 0),
+            0x36 => mk(Op::VMemErr, 0),
             0x38 => mk(Op::VDiv, fsf | (ftf << 8)),
             0x39 => mk(Op::VSqrt, fsf | (ftf << 8)),
             0x3a => mk(Op::VRsqrt, fsf | (ftf << 8)),
@@ -1421,6 +1425,22 @@ impl Cpu {
                     }
                 }
                 self.vi[is] = (self.vi[is] + 1) & 0xffff;
+            }
+            // (SQI / SQD: vf fs to VU0 memory at vi it (the ft field), after it / before it, by dest)
+            Op::VSqi | Op::VSqd => {
+                let it = ft & 15;
+                if i.op == Op::VSqd {
+                    self.vi[it] = self.vi[it].wrapping_sub(1) & 0xffff;
+                }
+                let a = 0x1100_4000u32.wrapping_add(self.vi[it].wrapping_mul(16));
+                for k in 0..4 {
+                    if dest & (1 << k) != 0 {
+                        self.m.wr(a.wrapping_add(4 * k as u32), 4, u64::from(self.vf[fs][k].to_bits()));
+                    }
+                }
+                if i.op == Op::VSqi {
+                    self.vi[it] = (self.vi[it] + 1) & 0xffff;
+                }
             }
             Op::VMemErr => return self.fail(format!("vu mem op at {:x}", pc)),
             Op::VDiv | Op::VSqrt | Op::VRsqrt => {

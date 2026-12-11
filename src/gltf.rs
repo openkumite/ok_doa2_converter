@@ -10,7 +10,7 @@ pub struct Gltf {
     accessors: Vec<Value>,
     images: Vec<Value>,
     textures: Vec<Value>,
-    materials: Vec<Value>,
+    pub materials: Vec<Value>,
     meshes: Vec<Value>,
     pub nodes: Vec<Value>,
     skins: Vec<Value>,

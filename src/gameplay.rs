@@ -166,11 +166,14 @@ const STAGES: u32 = 0x2E;
 
 /// The fight's light tables (`LIGHT_TABLES`): per stage the 3 lights 0x30A668 copies each frame (0x30 bytes: u16 type
 /// 0 off / 1 directional / 2 point, f32 ambient rgb +4 (light 0's is the stage's), colour rgb +0x10, u32 pitch +0x1C
-/// and yaw +0x20 (0x10000 a turn), point +0x24), and per character whether 0x2D47B8 lets the camera's light play (0x5B1E30).
-const LIGHT_TABLES: [(&str, [u32; 2]); 1] = [("SLUS_200.71", [0x5CA3C0, 0x5B1E30])];
+/// and yaw +0x20 (0x10000 a turn), point +0x24), per character whether 0x2D47B8 lets the camera's light play (0x5B1E30),
+/// and per stage its fog 0x30A4D0 sets (0x5C9EB8, 0x1C bytes: f32 two depths, the GS's F at the second and at the first
+/// (0x2A52D0's [64F59C], [64F5A0], [64F598], [64F594]: 0x2A5268's A + B / depth through them, 0x2A5328 clamped to
+/// 255 - those F), the colour rgb).
+const LIGHT_TABLES: [(&str, [u32; 3]); 1] = [("SLUS_200.71", [0x5CA3C0, 0x5B1E30, 0x5C9EB8])];
 
 /// The light tables as JSON (`LIGHT_TABLES`).
-fn light_tables(e: &Exe, t: [u32; 2]) -> Option<Value> {
+fn light_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
     let f = |a: u32| Some(f32::from_bits(e.u32(a)?));
     let v3 = |a: u32| Some([f(a)?, f(a + 4)?, f(a + 8)?]);
     let light = |r: u32| {
@@ -181,6 +184,7 @@ fn light_tables(e: &Exe, t: [u32; 2]) -> Option<Value> {
     Some(json!({
         "stages": (0..STAGES).map(|s| (0..3).map(|i| light(t[0] + 0x90 * s + 0x30 * i)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
         "chr": (0..CHARACTERS).map(|c| e.byte(t[1] + c)).collect::<Option<Vec<u8>>>()?,
+        "fog": (0..STAGES).map(|s| (0..7).map(|i| f(t[2] + 0x1C * s + 4 * i)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
     }))
 }
 
