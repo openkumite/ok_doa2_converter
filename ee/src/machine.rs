@@ -336,8 +336,11 @@ impl Machine {
         self.hook(r.mc[0], Hook::McSync);
         self.hook(r.mc[1], Hook::McCall(1));
         self.hook(r.mc[2], Hook::McCall(0xD));
-        for a in r.chunk_draw {
-            self.hook(a, Hook::ChunkDraw(a));
+        // (EE_REAL_DRAWS set: the chunk draws run as the game's code, building their VU1 packets; no draws3d)
+        if std::env::var_os("EE_REAL_DRAWS").is_none() {
+            for a in r.chunk_draw {
+                self.hook(a, Hook::ChunkDraw(a));
+            }
         }
         self.hook(r.pad[0], Hook::PadSlotMax);
         self.hook(r.pad[1], Hook::Ret(6));
