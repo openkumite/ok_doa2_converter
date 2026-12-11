@@ -15,6 +15,7 @@ pub struct Opts {
     pub watch: Option<(u32, u32)>,
     pub trace: Option<String>,
     pub peek: Vec<String>,
+    pub poke: Vec<String>,
     pub elf: PathBuf,
     pub files: PathBuf,
 }
@@ -37,6 +38,13 @@ pub fn run(o: &Opts) -> Result<()> {
     }
     if let Some(p) = &o.load_state {
         m.load_state(&std::fs::read(p)?).map_err(|e| anyhow!(e))?;
+    }
+    for spec in &o.poke {
+        let (a, h) = spec.split_once(':').ok_or_else(|| anyhow!("--poke ADDR:HEX"))?;
+        let a = u32::from_str_radix(a.trim_start_matches("0x"), 16)?;
+        for (i, b) in (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16)).enumerate() {
+            m.c.m.wr(a + i as u32, 1, u64::from(b?));
+        }
     }
     let mut out = match &o.dump {
         Some(p) => Some(std::io::BufWriter::new(std::fs::File::create(p)?)),

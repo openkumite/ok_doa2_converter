@@ -43,6 +43,8 @@
 //! - [25] `down_time`, [26] `down_time_thrown`, [29] `down_time_foe`: `[action, frames]` pairs to 0xFFFF that 0x202BF8
 //!   reads when a player goes down: own [25] by the action before ([64DD40]); the foe's [26] by the foe's throw
 //!   ([64DCD0]), [29] added by the action before ([29] goes on past its 0xFFFF with other data).
+//! - [29] / [9] `ai`: the CPU's (0x2040C8..) data, the bin's bytes from [29] to [9]'s end and the offset of the first
+//!   (`base`); [9] starts with 10 pointers into [29] (0x203F10 keeps its +0 / +0xC / +0x18 / +0x24).
 //! - [20] `frames`: per action 6 u16 (0x2C0438 / 0x2C07F8 copy them to [64E510..]; Kasumi P 0x84: 9, 2, 13, 3, 0, 0).
 //! - [21] `scripts`: per move id (& 0x3FF, 1024) the script's s16 words, from its start to the next script's (the
 //!   interpreter 0x28FD38 runs them), null when the move has none.
@@ -747,6 +749,8 @@ fn fighter(d: &[u8]) -> Option<Value> {
         "down_time": pairs(25)?,
         "down_time_thrown": pairs(26)?,
         "down_time_foe": pairs(29)?,
+        // the CPU's data (0x2040C8..): [29] and [9] (its pointers, relocated by the game, are file offsets here)
+        "ai": {"base": h[29], "bytes": d.get(h[29] as usize..end(h[9]) as usize)?},
     }))
 }
 
