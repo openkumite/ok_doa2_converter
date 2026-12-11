@@ -31,8 +31,10 @@ pub struct Chunk {
     pub blend: bool,
     /// fogged (PRIM.FGE of its strips' GIF tags: the GS mixes the fog colour in by the VU's F)
     pub fog: bool,
-    /// one side only: the strips' triangles the GS gets facing away carry ADC (M7's GS dump: a blended batch, draw mode
-    /// Q+0x34 = 1, with Q+0x28 bit 16; mode 0 and mode 1 without the bit keep both sides), wound by the strip alone
+    /// one side only: 0x2A8900 draws Q+0x34 = 3 at once, and 1 / 2 by the lists 0x2AB020 / 0x2AB318 / 0x2AB5B0, through
+    /// the EE's VU0 path 0x2AAD70 with the functions 0x2ABF80.. (table 0x633938 [4 + Q+0x24 / 2]) when Q+0x28 byte 2 is 1
+    /// (mode 3: always); they give ADC to a strip's triangle whose screen cross product, signed by the strip's winding
+    /// bit and its parity, is negative, as the GS of M7's dump shows. Mode 0 goes to VU1 as is (both sides).
     pub cull: bool,
     pub sphere: [f32; 4],
     /// the VU1 program's lighting (character.md 11; the same in every packet of a batch): the highlight's and the
@@ -109,8 +111,11 @@ pub fn parse(d: &[u8]) -> Result<Psp> {
                 tex: (tex != 0xffff_ffff && (tex as usize) < nt).then_some(tex),
                 mode,
                 gs3: u32le(d, sub + 0x0c),
-                // shortcut: draw mode 3 (bit 16 always set) unmeasured, left two-sided; upgrade: a GS dump of one
-                cull: u32le(d, sub + 0x34) == 1 && u32le(d, sub + 0x28) & 0x10000 != 0,
+                cull: match u32le(d, sub + 0x34) {
+                    3 => true,
+                    1 | 2 => u32le(d, sub + 0x28) >> 16 & 0xff == 1,
+                    _ => false,
+                },
                 sphere,
                 ..Default::default()
             };
@@ -192,7 +197,8 @@ fn consume(buf: &[[u8; 16]], srcs: &[u32], c: &mut Chunk) {
         c.fog |= prim & 0x20 != 0;
         // tag hi dword: low half = winding bit (1: counter-clockwise around the normals,
         // 0: stored flipped); high half = vertices actually sent (NLOOP + swap flags).
-        let flip = w(q, 3) & 1 == 0 && !c.cull;
+        // (0x2ABF80 starts its facing sign at +1 for a non-zero low half, -1 for zero, and turns it at every vertex sent)
+        let flip = w(q, 3) & 1 == 0;
         q += 1;
         let base = c.verts.len() as u32;
         let mut swap = Vec::with_capacity(nloop);

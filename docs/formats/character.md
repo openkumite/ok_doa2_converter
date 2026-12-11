@@ -350,7 +350,16 @@ Winding: with the expanded stream, alternate as for any strip (even j: (e[j-2], 
 odd j: (e[j-1], e[j-2], e[j])). Then the low half of the GIF tag's REGS upper word
 (`tag bits 96..111`) is a per-strip winding bit: 1 = the result is counter-clockwise around
 the vertex normals (right-hand rule), 0 = reversed (flip all triangles of that strip).
-**[inferred, data]**; the GS does not cull, the VU code does not read it.
+**[inferred, data]**; the GS does not cull, the VU1 code does not read it. The EE's VU0 path does (below).
+
+One-sided batches **[code, SLUS_200.71]**: the chunk draw 0x2A8900 sends draw mode (Q+0x34) 0 to VU1, puts 1 and 2
+on the lists drawn by 0x2AB020 / 0x2AB318 / 0x2AB5B0, and draws 3 at once by 0x2AB888. The lists send a batch to VU1
+unless its texture record set the flag 0x533160: Q+0x28 byte 2 = 1 (or 3) does. Flagged batches, and every mode 3
+batch, run on the EE: 0x2AAD70 calls per strip the function 0x633938[a3 / 2] with a3 = Q+0x24 + 8 (byte 2 = 1,
+mode 3) or 0x10 (byte 2 = 3). Functions 4..7 (0x2ABF80, 0x2AC2C8, 0x2AC510, 0x2AC790) cull: the facing sign starts at
++1 when the winding bit above is 1, -1 when 0, and turns at every vertex sent (the swap copies too); a triangle whose
+screen-space cross product (y down) times the sign is negative, or with a vertex outside the clip volume, gets ADC.
+With the winding above that keeps the front faces (counter-clockwise on the screen).
 
 The high half of that word (`tag bits 112..127`) = NLOOP + number of swap flags = length of
 the expanded stream (the vertex count the GS really receives). **[inferred, data: holds in
