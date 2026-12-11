@@ -706,7 +706,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             // the face's, the chest's and the hands' morphs (positions; 7 and 8: the hands' normals), by the glb's vertices
             let face = match std::fs::read(cdir.join(format!("{id}.apv"))) {
                 Ok(apv) => {
-                    let costume: usize = id[3..].parse().unwrap_or(0);
+                    let costume = model.costume.unwrap_or(0);
                     let ch = chr::char_index(&id[..3]);
                     let slots = |k| ch.and_then(|ch| exe.face_slots(ch, costume, k));
                     let poses = |k| ch.and_then(|ch| exe.hand_poses(ch, costume, k));

@@ -257,8 +257,8 @@ impl Exe {
             .collect::<Option<_>>()?;
         Some((poses, count))
     }
-    /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
-    pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
+    /// A character's costume lists in the game's costume order (the files' order is theirs by address).
+    fn costume_slots(&self, ch: usize) -> Option<Vec<u32>> {
         let pc = self.u32(self.release.3 + 4 * ch as u32)?;
         let mut slots = vec![];
         for k in 0..16 {
@@ -268,6 +268,19 @@ impl Exe {
             }
             slots.push(pl);
         }
+        Some(slots)
+    }
+    /// The game's costume number of the character's `rank`th file.
+    pub fn costume_of(&self, ch: usize, rank: usize) -> Option<usize> {
+        let slots = self.costume_slots(ch)?;
+        let mut sorted = slots.clone();
+        sorted.sort();
+        let pl = *sorted.get(rank)?;
+        slots.iter().position(|&s| s == pl)
+    }
+    /// Byte lists 0xFE (rigid, position = bone), 0xFD (eyes), 0xFC (shadow), 0xFB (fx).
+    pub fn costume_lists(&self, ch: usize, rank: usize) -> Option<HashMap<u8, Vec<u8>>> {
+        let mut slots = self.costume_slots(ch)?;
         slots.sort();
         let pl = *slots.get(rank)?;
         if self.u32(pl)? != 0xFF00_0000 {
@@ -540,6 +553,9 @@ pub struct Model {
     /// per part (the costume list's 0xFE: 0..14) its chunk record and that record's file offset (the game's part buffer,
     /// 0x533170, is the loaded record: its vertex `d` the qword at offset + 16d)
     pub part_chunks: Vec<(usize, u32)>,
+    /// the game's costume number of this file (its list's place in the character's table; Zack's, Gen Fu's and Lei
+    /// Fang's do not follow the file numbers: zac01 is costume 0); none: no list
+    pub costume: Option<usize>,
 }
 
 /// 0x2371F0 at the costume's load: each material record (`own`, its values `from`) sets the VU1 lighting of batch
@@ -598,6 +614,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let t = exe.skeleton_offsets(ch).context("skeleton table")?;
     let mut frames = bind_skeleton(&t);
 
+    let mut costume = None;
     let lists = if NO_TABLE_ENTRY.contains(&cid.as_str()) {
         None
     } else {
@@ -608,6 +625,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
             .collect();
         folders.sort();
         let rank = folders.iter().position(|f| *f == cid).unwrap_or(0);
+        costume = exe.costume_of(ch, rank);
         exe.costume_lists(ch, rank)
     };
 
@@ -825,7 +843,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
         }
     }
     let part_chunks = lists.as_ref().map(|l| l[&0xFE].iter().filter_map(|&c| Some((usize::from(c), u32::try_from(*p.offs.get(usize::from(c))?).ok()?))).collect()).unwrap_or_default();
-    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks })
+    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks, costume })
 }
 
 // ---------------------------------------------------------------- animation baking
