@@ -33,7 +33,7 @@ pub fn run(o: &Opts) -> Result<()> {
         let pc = pc.split('+').map(|p| u32::from_str_radix(p.trim_start_matches("0x"), 16)).collect::<Result<_, _>>()?;
         let (ram, regs): (Vec<_>, Vec<_>) = regs.split(',').partition(|r| r.starts_with('@'));
         let regs = regs.iter().map(|r| r.parse::<usize>().ok().filter(|&r| r < 32)).collect::<Option<Vec<_>>>().ok_or_else(|| anyhow!("--trace: registers 0..31"))?;
-        let ram = ram.iter().map(|r| r[1..].split_once('.').and_then(|(a, n)| Some((u32::from_str_radix(a, 16).ok()?, u32::from_str_radix(n, 16).ok()?)))).collect::<Option<Vec<_>>>().ok_or_else(|| anyhow!("--trace: RAM as @ADDR.LEN (hex)"))?;
+        let ram = ram.iter().map(|r| r[1..].split_once('.').and_then(|(a, n)| Some((a.strip_prefix('r').map_or_else(|| u32::from_str_radix(a, 16).ok(), |k| k.parse::<u32>().ok().filter(|&k| k < 32).map(|k| 0xFFFF_FF00 | k))?, u32::from_str_radix(n, 16).ok()?)))).collect::<Option<Vec<_>>>().ok_or_else(|| anyhow!("--trace: RAM as @ADDR.LEN (hex) or @rK.LEN (at register K)"))?;
         m.c.trace = Some((pc, regs, ram));
     }
     if let Some(p) = &o.load_state {
