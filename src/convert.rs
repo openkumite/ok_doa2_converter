@@ -634,7 +634,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             // geometry: one primitive per (texture, blend, VU1 lighting: extras "doa2_light" = psp::Chunk::light and variant),
             // skinned rigidly to the part's bone
             use std::collections::BTreeMap;
-            let mut prims: BTreeMap<(Option<u32>, bool, [u32; 10]), gltf::Prim> = BTreeMap::new();
+            let mut prims: BTreeMap<(Option<u32>, bool, bool, [u32; 10]), gltf::Prim> = BTreeMap::new();
             let mut tris = 0;
             let mut seen = std::collections::HashMap::new();
             for part in &model.parts {
@@ -643,7 +643,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 let blend = c.blend;
                 // (the variant last: the highlight's power, character.md 12)
                 let light: [f32; 10] = std::array::from_fn(|i| c.light.get(i).copied().unwrap_or(c.variant));
-                let p = prims.entry((tex, blend, light.map(f32::to_bits))).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]), extras: Some(serde_json::json!({"doa2_light": light})) });
+                let p = prims.entry((tex, blend, c.cull, light.map(f32::to_bits))).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: None, col: None, joints: Some(vec![]), weights: Some(vec![]), extras: Some(serde_json::json!({"doa2_light": light})) });
                 let base = p.pos.len() as u32;
                 let j = node_of.get(&part.bone).copied().unwrap_or(root_node) as u16;
                 for v in &c.verts {
@@ -677,13 +677,15 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             }
             let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
             let mut list = vec![];
-            for ((tex, blend, _), mut p) in prims {
+            for ((tex, blend, cull, _), mut p) in prims {
                 let ti = tex.map(|t| *tex_ids.entry(t).or_insert_with(|| {
                     let png = pngs[t as usize].as_ref().unwrap();
                     (g.add_png(png), has_transparency(png))
                 }));
                 let mode = if blend { "BLEND" } else if ti.map(|x| x.1).unwrap_or(false) { "MASK" } else { "OPAQUE" };
-                p.material = Some(g.add_material_mode(&format!("{}", tex.map(|t| format!("tex{t:03}")).unwrap_or("untextured".into())), ti.map(|x| x.0), mode));
+                let m = g.add_material_mode(&format!("{}", tex.map(|t| format!("tex{t:03}")).unwrap_or("untextured".into())), ti.map(|x| x.0), mode);
+                g.materials[m]["doubleSided"] = serde_json::json!(!cull);
+                p.material = Some(m);
                 list.push(p);
             }
             // the face's morphs, by the glb's vertices
