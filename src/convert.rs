@@ -286,7 +286,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
     let mut g = gltf::Gltf::default();
     let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
     let mut mats: BTreeMap<(Option<u32>, bool, bool), usize> = BTreeMap::new();
-    let mut prims: BTreeMap<(usize, usize), gltf::Prim> = BTreeMap::new();
+    let mut prims: BTreeMap<(usize, usize, Option<[u32; 9]>), gltf::Prim> = BTreeMap::new();
     let mut tris = 0;
     let mut seen = std::collections::HashMap::new();
     for c in chunks {
@@ -305,12 +305,19 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
             let label = match tex { Some(t) => format!("tex{t:03}"), None => "untextured".into() };
             g.add_material_mode(&label, ti.map(|x| x.0), mode)
         });
-        // a primitive per chunk: the stages' code shows, hides and moves chunks one by one
-        let p = prims.entry((mat, c.index)).or_insert_with(|| gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: Some(vec![]), joints: None, weights: None, extras: Some(serde_json::json!({"chunk": c.index})) });
+        // a primitive per chunk and, for a lit batch, per VU1 lighting (extras "doa2_light" as the fighters' parts,
+        // character.md 12): the stages' code shows, hides and moves chunks one by one
+        let lit = (!prelit).then_some(c.light);
+        let p = prims.entry((mat, c.index, lit.map(|l| l.map(f32::to_bits)))).or_insert_with(|| {
+            let extras = match lit {
+                Some(l) => serde_json::json!({"chunk": c.index, "doa2_light": l}),
+                None => serde_json::json!({"chunk": c.index}),
+            };
+            gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: Some(vec![]), joints: None, weights: None, extras: Some(extras) }
+        });
         // (a lit batch's alpha: its colour scale's (qw2 w, 128 = 1), the translucency of floors over the stage's
-        // mirrored copy beneath, character.md 12; prelit batches (VU1 L28E) take their vertices' colours and alpha)
-        // shortcut: a lit batch's colour is white, not the VU1 lighting (qw2 rgb x the lights + the highlight; many
-        // have qw2 rgb 0: lit by the highlight alone); upgrade: light the stage's lit batches as the fighters'
+        // mirrored copy beneath; its colour is the engine's, by doa2_light; prelit batches (VU1 L28E) take their
+        // vertices' colours and alpha)
         let scale = [1.0, 1.0, 1.0, (c.light[5] / 128.0).clamp(0.0, 1.0)];
         let base = p.pos.len() as u32;
         for v in &c.verts {
@@ -325,7 +332,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
         tris += c.tris.len();
     }
     // pre-lit prims: drop normals (lighting is baked)
-    for ((mat, _), p) in prims.iter_mut() {
+    for ((mat, _, _), p) in prims.iter_mut() {
         if mats.iter().any(|(k, m)| m == mat && k.2) {
             p.nrm.clear();
         }
