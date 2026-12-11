@@ -74,9 +74,10 @@ const INPUT_TABLES: [(&str, [u32; 12]); 1] = [(
 )];
 const CHARACTERS: u32 = 26;
 /// The executable's data the CPU player 0x2040C8 reads, per release, as raw [start, end) blocks (SLUS_200.71; doa2core
-/// RE.md "Session 24"): the CPU parameters 0x3B8590.. (27-byte records; 0x3B8AB0 the tables by [64E520], 0x3B8AC8 mode 0's).
+/// RE.md "Session 24"): the CPU scripts 0x3B7AE8.. (by 0x3B7C58 for ids 0xFC on), the per character tables 0x3B7E68..,
+/// the parameters 0x3B8590.. (27-byte records; 0x3B8AB0 the tables by [64E520], 0x3B8AC8 mode 0's).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const CPU_DATA: [(&str, &[(u32, u32)]); 1] = [("SLUS_200.71", &[(0x3B8590, 0x3B8AE3)])];
+const CPU_DATA: [(&str, &[(u32, u32)]); 1] = [("SLUS_200.71", &[(0x3B7AE0, 0x3B8AE3)])];
 
 /// The executable's tables the action state machines 0x2C8BB0 read, per release (SLUS_200.71; doa2core RE.md "The
 /// action state machines"): (executable, the common action records 0x5AF458 (actions 0x1E..0x25C, 16 bytes), the 23
