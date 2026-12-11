@@ -776,6 +776,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let mut top = 0.0f64;
     for c in p.chunks {
         if let Some(on) = chain_parts.get(&c.index) {
+            // the chunk's chains all write their vertices into its one buffer (Tina's fringes: 9 to a chunk), drawn once
+            let mut moved: Option<Part> = None;
             for &(j, rec) in on {
                 let part = match rec.and_then(|i| recs.get(i)) {
                     // the moved chunk: its vertices at their nodes, the rest where the chain's bone draws it (at the
@@ -783,7 +785,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
                     Some(r) => {
                         let Some(bf) = frames[r.bone] else { continue };
                         let base = p.offs.get(c.index).copied().unwrap_or(0) as u32;
-                        let mut deform = HashMap::new();
+                        let mut deform = moved.take().map(|m| m.deform).unwrap_or_default();
                         for (n, group) in r.verts.iter().enumerate() {
                             for (at, places) in group {
                                 for &o in places {
@@ -797,13 +799,20 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
                             }
                         }
                         let at = if r.draw.first() == Some(&0xFFFF) { r.attach } else { [0.0; 3] };
-                        Part { chunk: c.clone(), bone: r.bone, frame: bf.then(&Frame::at(at)), skin: HashMap::new(), deform }
+                        moved = Some(Part { chunk: c.clone(), bone: r.bone, frame: bf.then(&Frame::at(at)), skin: HashMap::new(), deform });
+                        continue;
                     }
                     None => match chain_frames.get(j) {
                         Some(&(_, f)) => Part { chunk: c.clone(), bone: NBONES + j, frame: f, skin: HashMap::new(), deform: HashMap::new() },
                         None => continue,
                     },
                 };
+                for v in &part.chunk.verts {
+                    top = top.max(part.frame.apply(v.pos.map(|x| x as f64))[1]);
+                }
+                parts.push(part);
+            }
+            if let Some(part) = moved {
                 for v in &part.chunk.verts {
                     top = top.max(part.frame.apply(v.pos.map(|x| x as f64))[1]);
                 }
@@ -965,6 +974,19 @@ mod tests {
     }
 
     /// Prints posed frames for cross-checking against docs/formats/pose_ref.py (MOT_FILE + EXE).
+    #[test]
+    fn chains_sharing_a_chunk_draw_it_once() {
+        // tin00 (TIN00_DIR its folder): 9 fringe chains a forearm write into one chunk; each batch of it is drawn once
+        let (Ok(exe), Ok(dir)) = (std::env::var("EXE"), std::env::var("TIN00_DIR")) else { return };
+        let exe = super::Exe::load(std::path::Path::new(&exe)).unwrap();
+        let m = super::assemble(&exe, std::path::Path::new(&dir)).unwrap();
+        let mut batches: Vec<_> = m.parts.iter().filter(|p| !p.deform.is_empty()).map(|p| (p.chunk.index, p.chunk.sub)).collect();
+        let n = batches.len();
+        batches.sort();
+        batches.dedup();
+        assert_eq!((batches.len(), n), (n, 42));
+    }
+
     #[test]
     fn pose_crosscheck() {
         let (Ok(mot), Ok(exe)) = (std::env::var("MOT_FILE"), std::env::var("EXE")) else { return };
