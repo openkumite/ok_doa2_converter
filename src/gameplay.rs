@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! gameplay/<fighter>.json  {"actions", "commands", "attacks", "hit_parts", "scripts", "frames", "down_time*"}
-//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera"}: the executable's command lists (0x5AF398 in
+//! gameplay/common.json     {"commands", "scripts", "input", "fight", "script", "skeleton", "hits", "camera", "round"}: the executable's command lists (0x5AF398 in
 //!                          SLUS_200.71), the set chooser's tables (`INPUT_TABLES`), the action state machines' (`FIGHT_TABLES`),
 //!                          the script interpreter's (`SCRIPT_TABLES`) and
 //!                          bin/anime_cm.bin's scripts (the moves >= 0x2000: reactions, guards, holds)
@@ -81,9 +81,10 @@ const CHARACTERS: u32 = 26;
 /// (0x5AC0A8), the moves 0x2C44B8 turns around (0x5AC060); and the win poses': per character the {u8 test, -, u16
 /// action} records of the match's last round (0x5ACDB0, 0x2C6400), the {u8 character, u8 test, -, -, u32} records
 /// of 7 actions each (0x5ACE68, to character 0xFF; 0x2C6358) and the 7 when none (0x5ACC88), the actions of state 0xC
-/// by +0x35 and +0x37 (0x5AE498, 2 x 4 u16; 0x2C6840).
+/// by +0x35 and +0x37 (0x5AE498, 2 x 4 u16; 0x2C6840); the intro's: per character the {u8 wins, -, u16 action}
+/// records the champion picks from by its wins in a row (0x5AD0E8, 0x2C6E10).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-type FightTables = (&'static str, u32, [u32; 23], u32, u32, u32, u32, [u32; 8]);
+type FightTables = (&'static str, u32, [u32; 23], u32, u32, u32, u32, [u32; 9]);
 const FIGHT_TABLES: [FightTables; 1] = [(
     "SLUS_200.71",
     0x5AF458,
@@ -95,7 +96,7 @@ const FIGHT_TABLES: [FightTables; 1] = [(
     0x5B1A18,
     0x5AC080,
     0x5ABFF8,
-    [0x52F0C8, 0x5AC088, 0x5AC0A8, 0x5AC060, 0x5ACDB0, 0x5ACE68, 0x5ACC88, 0x5AE498],
+    [0x52F0C8, 0x5AC088, 0x5AC0A8, 0x5AC060, 0x5ACDB0, 0x5ACE68, 0x5ACC88, 0x5AE498, 0x5AD0E8],
 )];
 /// The executable's tables the script interpreter 0x28FD38 reads, per release (SLUS_200.71; doa2core RE.md "The
 /// script interpreter"): (executable, the hit-part lists of op 0x20 (0x52D5D0, 67 pointers, 0x291E80) and of op 0x34
@@ -146,6 +147,25 @@ const HIT_TABLES: [(&str, [u32; 19]); 1] = [(
 /// s16 count} of their records' addresses, those headers in .sdata: common.json "camera"."win_views" resolves them).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
 const CAMERA_DATA: [(&str, u32, u32, u32); 1] = [("SLUS_200.71", 0x3B8A00, 0x4438E0, 0x442B88)];
+
+/// A round's start's tables, per release (SLUS_200.71; doa2core RE.md "Session 20"): (executable, per stage the count
+/// of the start places 0x276548 picks from at random (0x4F18D0, 0xFF: none, 0x2E stages), per stage the 12 kinds'
+/// place records (0x4F11B8; 0x272FB8), the 16-byte place records {f32 x, f32 z, u32 way, f32 apart} (0x4F0E38)).
+// shortcut: SLUS_200.71 only, like COMMON_LISTS.
+const ROUND_TABLES: [(&str, [u32; 3]); 1] = [("SLUS_200.71", [0x4F18D0, 0x4F11B8, 0x4F0E38])];
+const STAGES: u32 = 0x2E;
+
+/// A round's start's tables as JSON (`ROUND_TABLES`).
+fn round_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
+    let kinds = (0..STAGES).map(|s| (0..12).map(|k| e.byte(t[1] + 12 * s + k)).collect::<Option<Vec<u8>>>()).collect::<Option<Vec<_>>>()?;
+    let n = kinds.iter().flatten().max().map_or(0, |&m| u32::from(m) + 1);
+    let f32at = |a: u32| Some(f32::from_bits(e.u32(a)?));
+    Some(json!({
+        "counts": (0..STAGES).map(|s| e.byte(t[0] + s)).collect::<Option<Vec<u8>>>()?,
+        "kinds": kinds,
+        "places": (0..n).map(|i| t[2] + 16 * i).map(|r| Some(json!([f32at(r)?, f32at(r + 4)?, e.u32(r + 8)?, f32at(r + 12)?]))).collect::<Option<Vec<_>>>()?,
+    }))
+}
 
 /// The win poses' view records' addresses per character and pose (`CAMERA_DATA`'s 0x442B88).
 fn win_views(e: &Exe, t: u32) -> Option<Vec<Vec<Vec<u32>>>> {
@@ -428,6 +448,16 @@ fn fight_tables(e: &Exe, t: &FightTables) -> Option<Value> {
             .collect::<Option<Vec<_>>>()?,
         "win_none": (0..7).map(|k| u16at(t.7[6] + 2 * k)).collect::<Option<Vec<_>>>()?,
         "win_state_c": (0..8).map(|k| u16at(t.7[7] + 2 * k)).collect::<Option<Vec<_>>>()?,
+        "intro": (0..CHARACTERS)
+            .map(|c| match e.u32(t.7[8] + 4 * c)? {
+                0 => Some(Vec::new()),
+                p => (0..64)
+                    .map(|i| p + 4 * i)
+                    .take_while(|&r| u16at(r + 2) != Some(0xFFFF))
+                    .map(|r| Some([u16::from(e.byte(r)?), u16at(r + 2)?]))
+                    .collect(),
+            })
+            .collect::<Option<Vec<_>>>()?,
     }))
 }
 
@@ -779,10 +809,15 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
         }
         None => Value::Null,
     };
+    let round = match ROUND_TABLES.iter().find(|c| c.0 == boot) {
+        Some(&(_, t)) => round_tables(&Exe::new(exe).context("the executable is not an ELF")?, t)
+            .context("the round start's tables do not parse")?,
+        None => Value::Null,
+    };
     std::fs::write(
         dir.join("common.json"),
         serde_json::to_vec(
-            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera}),
+            &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round}),
         )?,
     )?;
     Ok(names)
