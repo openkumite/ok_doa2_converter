@@ -795,6 +795,8 @@ fn fighter(d: &[u8]) -> Option<Value> {
         // [24]: the fighter's own voices' faces (0x23B1F0's voices 8.. by 0x2AEC10 slot 0x18): u32 count, pointer to
         // a pointer per voice (null when the offset is 0)
         "faces": if h[24] == 0 { json!([]) } else { (0..d.u32(h[24])?).map(|i| face_voice(d, d.u32(d.u32(h[24] + 4)? + 4 * i)?)).collect::<Option<Vec<_>>>()?.into() },
+        // (their key lists' file offsets, for the tests to name the game's key pointers 0x667EB8 / 0x6682B8 +0)
+        "faces_at": if h[24] == 0 { json!([]) } else { (0..d.u32(h[24])?).map(|i| face_at(d, d.u32(d.u32(h[24] + 4)? + 4 * i)?)).collect::<Option<Vec<_>>>()?.into() },
         "frames": recs(h[20], 12)
             .map(|p| (0..6).map(|i| Some(u16::from_le_bytes([d.byte(p + 2 * i)?, d.byte(p + 2 * i + 1)?]))).collect())
             .collect::<Option<Vec<Vec<u16>>>>()?,
@@ -833,6 +835,14 @@ fn face_voice(m: &(impl Mem + ?Sized), r: u32) -> Option<Value> {
     Some(json!([keys(m.u32(r)?)?, keys(m.u32(r + 4)?)?]))
 }
 
+/// A voice record's key lists' addresses, channel 0's and 2's (0: none).
+fn face_at(m: &(impl Mem + ?Sized), r: u32) -> Option<[u32; 2]> {
+    if r == 0 {
+        return Some([0, 0]);
+    }
+    Some([m.u32(r)?, m.u32(r + 4)?])
+}
+
 /// The face tables (`FACE_TABLES`) as JSON: {"common", "x2f00", "x3f00": a voice's faces each, "x7f00": per voice
 /// its faces in both languages}.
 fn face_tables(e: &Exe, t: u32) -> Option<Value> {
@@ -841,7 +851,14 @@ fn face_tables(e: &Exe, t: u32) -> Option<Value> {
         let r = e.u32(t + 20)? + 8 * i;
         Some(json!([face_voice(e, e.u32(r)?)?, face_voice(e, e.u32(r + 4)?)?]))
     });
-    Some(json!({"common": list(0)?, "x2f00": list(1)?, "x3f00": list(3)?, "x7f00": x7f00.collect::<Option<Vec<_>>>()?}))
+    // (their key lists' addresses as the lists, for the tests)
+    let at = |k: u32| -> Option<Vec<[u32; 2]>> { (0..e.u32(t + 8 * k)?).map(|i| face_at(e, e.u32(e.u32(t + 8 * k + 4)? + 4 * i)?)).collect() };
+    let at7 = (0..e.u32(t + 16)?).map(|i| {
+        let r = e.u32(t + 20)? + 8 * i;
+        Some([face_at(e, e.u32(r)?)?, face_at(e, e.u32(r + 4)?)?])
+    });
+    let at = json!({"common": at(0)?, "x2f00": at(1)?, "x3f00": at(3)?, "x7f00": at7.collect::<Option<Vec<_>>>()?});
+    Some(json!({"common": list(0)?, "x2f00": list(1)?, "x3f00": list(3)?, "x7f00": x7f00.collect::<Option<Vec<_>>>()?, "at": at}))
 }
 
 /// Writes `out/gameplay/*.json` from the bins in `files/bin/` and the executable `exe` (named `boot`); returns the
