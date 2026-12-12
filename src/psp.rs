@@ -38,6 +38,8 @@ pub struct Chunk {
     /// (mode 3: always); they give ADC to a strip's triangle whose screen cross product, signed by the strip's winding
     /// bit and its parity, is negative, as the GS of M7's dump shows. Mode 0 goes to VU1 as is (both sides).
     pub cull: bool,
+    /// Q+0x34's 1 or 2 (0 else): a list's, drawn by 0x2AA4F0 (0x250008) after the fighters and their shadows
+    pub list: u32,
     pub sphere: [f32; 4],
     /// the VU1 program's lighting (character.md 11; the same in every packet of a batch): the highlight's and the
     /// lights' scales (qw0 z, w), the colour scale (qw2, 128 = 1) and the highlight's colour (qw3 x, y, z)
@@ -118,6 +120,7 @@ pub fn parse(d: &[u8]) -> Result<Psp> {
                     1 | 2 => u32le(d, sub + 0x28) >> 16 & 0xff == 1,
                     _ => false,
                 },
+                list: u32le(d, sub + 0x34) * u32::from(matches!(u32le(d, sub + 0x34), 1 | 2)),
                 sphere,
                 ..Default::default()
             };

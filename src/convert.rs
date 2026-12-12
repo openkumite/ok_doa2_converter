@@ -286,7 +286,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
     let mut g = gltf::Gltf::default();
     let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
     let mut mats: BTreeMap<(Option<u32>, bool, bool, bool), usize> = BTreeMap::new();
-    let mut prims: BTreeMap<(usize, usize, Option<[u32; 10]>), gltf::Prim> = BTreeMap::new();
+    let mut prims: BTreeMap<(usize, usize, u32, Option<[u32; 10]>), gltf::Prim> = BTreeMap::new();
     let mut tris = 0;
     let mut seen = std::collections::HashMap::new();
     for c in chunks {
@@ -314,11 +314,15 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
         // character.md 12): the stages' code shows, hides and moves chunks one by one
         // (and the VU1 program the batch's Q+0x24 picks: 0x2A8840's MSCAL, psp::Chunk::mode)
         let lit = (!prelit).then(|| std::array::from_fn::<f32, 10, _>(|i| c.light.get(i).copied().unwrap_or(c.mode as f32)));
-        let p = prims.entry((mat, c.index, lit.map(|l| l.map(f32::to_bits)))).or_insert_with(|| {
-            let extras = match lit {
+        // (and a list's batch, drawn after the fighters and their shadows: extras "doa2_list" its Q+0x34)
+        let p = prims.entry((mat, c.index, c.list, lit.map(|l| l.map(f32::to_bits)))).or_insert_with(|| {
+            let mut extras = match lit {
                 Some(l) => serde_json::json!({"chunk": c.index, "doa2_light": l}),
                 None => serde_json::json!({"chunk": c.index}),
             };
+            if c.list != 0 {
+                extras["doa2_list"] = c.list.into();
+            }
             gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: Some(vec![]), joints: None, weights: None, extras: Some(extras) }
         });
         // (a lit batch's alpha: its colour scale's (qw2 w, 128 = 1), the translucency of floors over the stage's
@@ -338,7 +342,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
         tris += c.tris.len();
     }
     // pre-lit prims: drop normals (lighting is baked)
-    for ((mat, _, _), p) in prims.iter_mut() {
+    for ((mat, ..), p) in prims.iter_mut() {
         if mats.iter().any(|(k, m)| m == mat && k.2) {
             p.nrm.clear();
         }
@@ -476,6 +480,15 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let water = (0..10).map(|k| m.rd32(0x5E1F08 + 4 * k)).chain((0..36).map(|k| m.rd32(0x5E2278 + 8 * k)));
         let list = (0..0xDC).map(|k| m.rd32(0x5F7600 + 4 * k)).chain(water).map(|c| c as u16).filter(|&c| c != 0);
         let fixed = [49, 50, 51, 52, 54, 55, 56, 83, 84, 85, 86, 87, 88, 89, 111, 124, 125, 126, 127, 128, 129, 153, 154, 155, 171];
+        return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 44 {
+        // stage 44's draw code 0x36D6F0 (0x360790's over its own chunks): its tables 0x5FBC10 .. 0x5FBF80 and the chunks
+        // it names (the arms, the smoke, the wheels, the flash, the skies, 0x36E3A8's 170, the load's 140); the rings
+        // 0x5E1F58 and splashes 0x5E2398
+        let water = (0..20).map(|k| m.rd32(0x5E1F58 + 4 * k)).chain((0..36).map(|k| m.rd32(0x5E2398 + 8 * k)));
+        let list = (0..0xDC).map(|k| m.rd32(0x5FBC10 + 4 * k)).chain(water).map(|c| c as u16).filter(|&c| c != 0);
+        let fixed = [84, 85, 86, 87, 89, 90, 91, 118, 119, 120, 121, 122, 123, 124, 127, 140, 141, 142, 143, 144, 145, 146, 153, 154, 170];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     let lists: &[(u32, u32)] = match id {
