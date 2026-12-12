@@ -440,7 +440,7 @@ pub struct StageRecord {
 /// 0x5E9330 (8 u32), its flip-books 0x5E9350 / 0x5E9370 (32 bytes each) and chunk 75 (placed by the engine); stage
 /// 18's 0x3338F8, its lists 0x5E9A30 .. 0x5E9AF0 and chunks 10, 89, 90, 103, 104; stage 10's 0x32AAC8, its list
 /// 0x5E79D8, its audience 0x5E7C00 / 0x5E7C28 and the chunks it names; stage 9's 0x325578; stage 38's 0x360790.
-// shortcut: stages 9, 10, 12, 14, 18 and 38 only (each stage has its own draw code); upgrade: the other stages' lists
+// shortcut: stages 2, 5, 9, 10, 12, 14, 18, 19, 36, 37, 38, 40 and 44 only (each stage has its own draw code); upgrade: the other stages' lists
 pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     let m = ee::mem::Mem::new(exe);
     if id == 14 {
@@ -515,6 +515,26 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         // 0x5EAD00) name
         let mut list = vec![0, 1, 2, 3, 5, 6, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 32, 36, 38, 39, 83, 84, 90, 91, 92, 93, 142, 148, 208, 209, 210];
         list.extend((40..=74).chain(95..=124).chain(153..=176).chain(180..=203).chain([206, 207]).chain(222..=230).filter(|c| ![164, 177, 178, 179, 211].contains(c)));
+        return Some(list.into_iter().map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 2 {
+        // stage 2's draw code 0x314F68: lists 0x5E55F0, 0x5E5550, 0x5E5670, 0x5E5690, the walls' panels 0x5E5520 (whole)
+        // and 0x5E5538 (broken), and the chunks it names (the floor 44..47 with the eye outside, the corners 43, the
+        // walls 22..25, the glass 64 / 65, the lamps 78 and 26, the flares 188, 190, 191, 192)
+        let lists = [(0x5E55F0, 12), (0x5E5550, 40), (0x5E5670, 8), (0x5E5690, 8), (0x5E5520, 5), (0x5E5538, 5)];
+        let m = &m;
+        let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16));
+        let fixed = [13, 22, 23, 24, 25, 26, 43, 44, 45, 46, 47, 64, 65, 78, 188, 190, 191, 192];
+        return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 40 {
+        // stage 40's draw code 0x363248 in a VERSUS fight (variant 0): the chunks it draws, all where the stage has them
+        // (ee: frames 1397..1900 of doa2draw's s3/e40 run; not the other variant's 100, 102, 104, 106, 125, 133, 163, ..).
+        // shortcut: its choices by the camera and the variant [64E313] and 0x366938's turned copies of 18..23 (left out)
+        // are not ported; upgrade with an engine port of 0x363248
+        let mut list = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 24, 25, 26, 27, 28, 29, 32, 33, 34, 36, 37];
+        list.extend((40..=48).chain([51, 52, 53, 55, 56]).chain(59..=67).chain([69, 70, 71, 72]).chain(74..=99).chain([101, 103, 105]));
+        list.extend((107..=124).chain([127, 128, 129, 130, 131, 132, 135]).chain(137..=150).chain(152..=159).chain([161, 162, 166]).chain(167..=185));
         return Some(list.into_iter().map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 36 {
