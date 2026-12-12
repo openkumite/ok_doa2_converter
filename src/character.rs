@@ -614,6 +614,38 @@ fn dat_cloths(dat: &[u8], psp: &[u8], offs: &[usize]) -> Vec<ClothRec> {
     out
 }
 
+/// `.dat` part 2's type 0xFC records into the psp: 0x22B620 runs 0x22B4A8 once at the costume's set up (player flags
+/// 0xFF; ee: Tina tin00 at the fight's load only, nothing writes those qwords after it): per 0x20 entry (u16 chunk,
+/// u16 offset; 0xFFFF ends) the qword at chunk + offset (LQ / SQ: low 4 bits dropped) gets +0x10's x, y, z by the
+/// masks 0x612E00 / 0x612E10 (y keeps its bit 0, w kept). Only tin00 has one (chunks 7 and 19, 72 entries).
+/// 0xFD (0x22B430: +0x10..+0x18 and +0x20 into a qword) only rewrites chunks' and batches' bound spheres: not drawn.
+fn dat_patches(psp: &mut [u8], dat: &[u8]) {
+    let Some(base) = rd32(dat, 4).map(|x| x as usize).filter(|&b| b != 0) else { return };
+    let (Some(table), Some(n)) = (rd32(psp, 4), rd32(psp, 0xC)) else { return };
+    let mut o = base;
+    while let (Some(t), Some(off)) = (rd32(dat, o), rd32(dat, o + 4)) {
+        o += 8;
+        if t & 0xff == 0xff {
+            break;
+        }
+        if t & 0xff != 0xFC {
+            continue;
+        }
+        let mut r = base.wrapping_add(off as usize);
+        while let Some(e) = dat.get(r..r + 0x20).filter(|e| e[..2] != [0xFF, 0xFF]) {
+            r += 0x20;
+            let k = u32::from(u16::from_le_bytes([e[0], e[1]]));
+            let Some(chunk) = (k < n).then(|| rd32(psp, (table + 4 * k) as usize)).flatten() else { continue };
+            let at = (chunk as usize + usize::from(u16::from_le_bytes([e[2], e[3]]))) & !15;
+            let (Some(y), Some(_)) = (rd32(psp, at + 4), psp.get(at..at + 12)) else { continue };
+            let w = |i: usize| u32::from_le_bytes([e[0x10 + i], e[0x11 + i], e[0x12 + i], e[0x13 + i]]);
+            psp[at..at + 4].copy_from_slice(&w(0).to_le_bytes());
+            psp[at + 4..at + 8].copy_from_slice(&(w(4) & !1 | y & 1).to_le_bytes());
+            psp[at + 8..at + 12].copy_from_slice(&w(8).to_le_bytes());
+        }
+    }
+}
+
 /// Props of `.dat` part 2 as they start: (bone, chunk, frame in the bone's). Type 0: 0x22FAE0 (SLUS_200.71) copies
 /// it, 0x22FDB0 draws it while attached (state 1, the start) at bone +1 moved by +0x20 and turned by +0x30 / +0x32 /
 /// +0x34 (X, Y, Z, 0x10000 a turn; Z first), chunk +0x36; prop type 3 (+0) it never draws. Type 4 (a held item,
@@ -768,12 +800,13 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let cid = cdir.file_name().context("dir")?.to_string_lossy().to_string();
     let prefix = &cid[..3.min(cid.len())];
     let ch = char_index(prefix).context("unknown character prefix")?;
-    let pspd = std::fs::read(cdir.join(format!("{cid}.psp")))?;
+    let mut pspd = std::fs::read(cdir.join(format!("{cid}.psp")))?;
+    let dat = std::fs::read(cdir.join(format!("{cid}.dat"))).unwrap_or_default();
+    dat_patches(&mut pspd, &dat);
     let mut p = psp::parse(&pspd)?;
     if let Some(c) = exe.costume_of(ch, &cid) {
         materials(&mut p.chunks, &exe.materials(ch, c));
     }
-    let dat = std::fs::read(cdir.join(format!("{cid}.dat"))).unwrap_or_default();
     let t = exe.skeleton_offsets(ch).context("skeleton table")?;
     let mut frames = bind_skeleton(&t);
 
@@ -1155,6 +1188,29 @@ mod tests {
         let p = super::dat_props(&d);
         assert_eq!(p.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), [(1, 1), (11, 40), (11, 41)]);
         assert!((p[0].2.o[1] - 0.2).abs() < 1e-6 && (p[1].2.x[1] - 1.0).abs() < 1e-6);
+    }
+    #[test]
+    fn dat_patches_write_xyz() {
+        // psp: table at 0x20 (1 chunk at 0x40); dat part 2 at 0x10: one 0xFC record, an entry at chunk 0 + 0x18
+        let mut p = vec![0u8; 0x80];
+        p[4] = 0x20;
+        p[0xC] = 1;
+        p[0x20] = 0x40;
+        p[0x54] = 1; // y's bit 0 (kept)
+        p[0x5C] = 7; // w (kept)
+        let mut d = vec![0u8; 0x80];
+        d[4] = 0x10;
+        d[0x10] = 0xFC;
+        d[0x14] = 0x20;
+        d[0x18] = 0xFF;
+        d[0x32] = 0x18;
+        for (i, v) in [1.0f32, 2.0, 3.0].iter().enumerate() {
+            d[0x40 + 4 * i..0x44 + 4 * i].copy_from_slice(&v.to_le_bytes());
+        }
+        d[0x50..0x52].copy_from_slice(&[0xFF, 0xFF]);
+        super::dat_patches(&mut p, &d);
+        let f = |o: usize| u32::from_le_bytes(p[o..o + 4].try_into().unwrap());
+        assert_eq!([f(0x50), f(0x54), f(0x58), f(0x5C)], [1.0f32.to_bits(), 2.0f32.to_bits() | 1, 3.0f32.to_bits(), 7]);
     }
     /// The costumes' folders and Ryu's costume 0 materials as the game loads them (ee, the m05 boot: 0x2AE8B8 loads files
     /// 0xD2 ryu00.psp and 0x62 zac01.psp; Ryu's batch 0 in RAM after 0x2371F0: z 0.5, w 0.1, colour (153, 140.25, 102,
