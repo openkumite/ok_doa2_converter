@@ -280,26 +280,42 @@ fn has_transparency(png: &[u8]) -> bool {
 }
 
 /// Build a GLB from psp sub-batches. `xf` maps (chunk, vertex) -> transformed vertex.
-pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<u8>>]) -> (Vec<u8>, usize) {
+/// `flips`: the flip-books' lists (image ordinals) by chunk (`flip_books`).
+pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<u8>>], flips: &std::collections::BTreeMap<usize, Vec<u32>>) -> (Vec<u8>, usize) {
     use crate::gltf;
     use std::collections::BTreeMap;
     let mut g = gltf::Gltf::default();
     let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
-    let mut mats: BTreeMap<(Option<u32>, bool, bool, bool), usize> = BTreeMap::new();
+    let mut mats: BTreeMap<(Option<u32>, bool, bool, bool, Option<Vec<u32>>), usize> = BTreeMap::new();
     let mut prims: BTreeMap<(usize, usize, u32, Option<[u32; 10]>), gltf::Prim> = BTreeMap::new();
     let mut tris = 0;
     let mut seen = std::collections::HashMap::new();
+    let has = |t: u32| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false);
     for c in chunks {
-        let tex = c.tex.filter(|&t| pngs.get(t as usize).map(|p| p.is_some()).unwrap_or(false));
+        let tex = c.tex.filter(|&t| has(t));
         let blend = c.blend;
         let prelit = c.mode == 2;
-        let key = (tex, blend, prelit, c.fog);
+        // (a flip-book's batch: its texture, then the list's next ones in turn (the lists' entries are distinct))
+        let flip = tex.and_then(|t| {
+            let l = flips.get(&c.index)?;
+            let p = l.iter().position(|&e| e == t)?;
+            let s: Vec<u32> = (0..l.len()).map(|k| l[(p + k) % l.len()]).collect();
+            s.iter().all(|&t| has(t)).then_some(s)
+        });
+        let key = (tex, blend, prelit, c.fog, flip.clone());
         let mat = *mats.entry(key).or_insert_with(|| {
-            let ti = tex.map(|t| {
-                *tex_ids.entry(t).or_insert_with(|| {
+            let ti = tex.map(|t| match &flip {
+                // (its pictures in a row: material extras `ps2_frames`, as Tekken 4's flip-books)
+                Some(s) => {
+                    let png = |t: u32| pngs[t as usize].as_ref().unwrap();
+                    let first = g.add_png(png(s[0]));
+                    s[1..].iter().for_each(|&t| _ = g.add_png(png(t)));
+                    (first, has_transparency(png(s[0])))
+                }
+                None => *tex_ids.entry(t).or_insert_with(|| {
                     let png = pngs[t as usize].as_ref().unwrap();
                     (g.add_png(png), has_transparency(png))
-                })
+                }),
             });
             let mode = if blend { "BLEND" } else if ti.map(|x| x.1).unwrap_or(false) { "MASK" } else { "OPAQUE" };
             let label = match tex { Some(t) => format!("tex{t:03}"), None => "untextured".into() };
@@ -307,6 +323,9 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
             // (fogged: material extras "fog", as Tekken Tag's arenas'; the fog itself is the stage's, common.json)
             if c.fog {
                 g.materials[m]["extras"] = serde_json::json!({"fog": 1});
+            }
+            if let (Some(s), Some((first, _))) = (&flip, ti) {
+                g.materials[m]["extras"]["ps2_frames"] = (first..first + s.len()).collect::<Vec<_>>().into();
             }
             m
         });
@@ -581,6 +600,22 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     Some(lists.iter().flat_map(|&(at, n)| (0..n).map(move |k| at + 0xC * k)).map(record).collect())
 }
 
+/// Stage `id`'s texture flip-books, read where its draw code reads them: (chunks, list). 0x30A380 moves each of a chunk's
+/// batches whose texture (its +0x20 word: the .tgs's upload number) is in the list on to the list's next (the last to
+/// the first): stage 20's 0x33B818 (chunks 0x5EDB98, list 0x5ED2D8) and 0x33DBEC (0x5EDDC0, 0x5ED1C8), 24's 0x344ED8
+/// (chunk 24, 0x5EF800), 18's 0x333C58 (0x5E9AD8, 0x5E9BC8), 0x333CD4 (0x5E9AC0, 0x5E9BF0), 0x333D94 (0x5E9A20, 0x5E9C10).
+pub fn flip_books(exe: &[u8], id: u32) -> Vec<(Vec<usize>, Vec<u32>)> {
+    let m = ee::mem::Mem::new(exe);
+    let rd = |at: u32, n: u32| (0..n).map(|k| m.rd32(at + 4 * k)).collect::<Vec<u32>>();
+    let books: &[((u32, u32), (u32, u32))] = match id {
+        20 => &[((0x5EDB98, 12), (0x5ED2D8, 16)), ((0x5EDDC0, 3), (0x5ED1C8, 67))],
+        24 => return vec![(vec![24], rd(0x5EF800, 19))],
+        18 => &[((0x5E9AD8, 5), (0x5E9BC8, 10)), ((0x5E9AC0, 5), (0x5E9BF0, 8)), ((0x5E9A20, 4), (0x5E9C10, 16))],
+        _ => &[],
+    };
+    books.iter().map(|&((c, nc), (l, nl))| (rd(c, nc).into_iter().map(|k| k as usize).collect(), rd(l, nl))).collect()
+}
+
 pub fn stages(ctx: &Ctx) -> Result<()> {
     let exe = crate::character::exe_in(&ctx.src.parent().unwrap_or(&ctx.src).join("raw")).and_then(|p| std::fs::read(p).ok());
     let names = exe.as_deref().map(stage_names).unwrap_or_default();
@@ -640,7 +675,13 @@ pub fn stages(ctx: &Ctx) -> Result<()> {
             let drawn: std::collections::BTreeSet<usize> = world.iter().map(|c| c.index).collect();
             let all: std::collections::BTreeSet<usize> = psp.chunks.iter().map(|c| c.index).collect();
             let local = all.len() - drawn.len();
-            let (glb, tris) = psp_to_glb(&name, &world, &pngs);
+            // the flip-books' lists by chunk, as image ordinals (an upload's: the image uploads before it, `Tgs::images`)
+            let images: Vec<bool> = std::fs::read(p.with_extension("tgs")).ok().and_then(|d| crate::tex::parse(&d).ok()).map(|t| t.chunks.iter().map(|c| c.misc & 3 == 0).collect()).unwrap_or_default();
+            let ordinal = |u: u32| images.get(u as usize).filter(|&&i| i).map(|_| images[..u as usize].iter().filter(|&&i| i).count() as u32);
+            let books = exe.as_deref().zip(name.strip_prefix("stage").and_then(|n| n.parse().ok())).map(|(e, id)| flip_books(e, id)).unwrap_or_default();
+            let flips: std::collections::BTreeMap<usize, Vec<u32>> =
+                books.into_iter().filter_map(|(chunks, list)| Some((chunks, list.into_iter().map(ordinal).collect::<Option<Vec<u32>>>()?))).flat_map(|(chunks, l)| chunks.into_iter().map(move |c| (c, l.clone()))).collect();
+            let (glb, tris) = psp_to_glb(&name, &world, &pngs, &flips);
             let dir = ctx.out.join("models/stage");
             std::fs::create_dir_all(&dir)?;
             let out = dir.join(format!("{name}.glb"));
