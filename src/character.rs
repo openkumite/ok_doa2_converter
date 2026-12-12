@@ -751,6 +751,10 @@ pub struct Model {
     pub costume: Option<usize>,
     /// the cloths (kumite_doa2::cloth moves them)
     pub cloths: Vec<ClothRec>,
+    /// the costume list's 0xFC: per place (0..14, the order 0x23E3F8 draws them by) its shadow chunk's stored vertices and
+    /// triangles (closed, wound as the strips: 0x2A2410's screen cross product sorts them into the marking and the
+    /// unmarking list), none when the list has no chunk there
+    pub shadows: Vec<Option<(Vec<[f32; 3]>, Vec<[u32; 3]>)>>,
 }
 
 /// 0x2371F0 at the costume's load: each material record (`own`, its values `from`) sets the VU1 lighting of batch
@@ -825,6 +829,16 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
         exe.costume_lists(ch, rank)
     };
 
+    let shadow = |k: u8| {
+        let (mut v, mut t) = (Vec::new(), Vec::new());
+        for c in p.chunks.iter().filter(|c| c.index == usize::from(k)) {
+            let n = v.len() as u32;
+            t.extend(c.tris.iter().map(|x| x.map(|i| i + n)));
+            v.extend(c.verts.iter().map(|x| x.pos));
+        }
+        (!t.is_empty()).then_some((v, t))
+    };
+    let shadows = lists.as_ref().map(|l| l[&0xFC].iter().map(|&k| shadow(k)).collect()).unwrap_or_default();
     // chunk -> (bone, frame relative to that bone's bind frame); first assignment wins
     enum Att {
         Bone(usize),
@@ -1056,7 +1070,7 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     }
     let part_chunks = lists.as_ref().map(|l| l[&0xFE].iter().filter_map(|&c| Some((usize::from(c), u32::try_from(*p.offs.get(usize::from(c))?).ok()?))).collect()).unwrap_or_default();
     let cloths = dat_cloths(&dat, &pspd, &p.offs);
-    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks, costume, cloths })
+    Ok(Model { frames, parts, skipped, height: top, offsets: t, chain_frames, chains, part_chunks, costume, cloths, shadows })
 }
 
 // ---------------------------------------------------------------- animation baking
