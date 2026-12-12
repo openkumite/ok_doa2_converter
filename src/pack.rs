@@ -174,7 +174,7 @@ const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 /// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
 /// "max", "rows", "row", "grid", "edges", "points", "edge_list", "level"} or {"flat"}], "vs": true, "storm"}}, the values
 /// 0x3053B8 sets, run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls); "vs": an arena of
-/// VERSUS's stage list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC); "storm": stage 38's draw tables (`storm`).
+/// VERSUS's stage list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC); "storm": stage 38's and 44's draw tables (`storm`).
 fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     if boot != GROUND.0 {
         return Ok(());
@@ -196,7 +196,8 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
         if vs.contains(&id) {
             entry["vs"] = json!(true);
         }
-        if id == 38 {
+        // (stage 44's 0x36D458 points its task at the same tables)
+        if matches!(id, 38 | 44) {
             entry["storm"] = storm(&m);
         }
         index.insert(format!("stage{id:02}"), entry);

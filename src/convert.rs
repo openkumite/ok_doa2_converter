@@ -478,6 +478,15 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let fixed = [49, 50, 51, 52, 54, 55, 56, 83, 84, 85, 86, 87, 88, 89, 111, 124, 125, 126, 127, 128, 129, 153, 154, 155, 171];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
+    if id == 44 {
+        // stage 44's draw code 0x36D6F0 (0x360790's over its own chunks): its tables 0x5FBC10 .. 0x5FBF80 and the chunks
+        // it names (the arms, the smoke, the wheels, the flash, the skies, 0x36E3A8's 170, the load's 140); the rings
+        // 0x5E1F58 and splashes 0x5E2398
+        let water = (0..20).map(|k| m.rd32(0x5E1F58 + 4 * k)).chain((0..36).map(|k| m.rd32(0x5E2398 + 8 * k)));
+        let list = (0..0xDC).map(|k| m.rd32(0x5FBC10 + 4 * k)).chain(water).map(|c| c as u16).filter(|&c| c != 0);
+        let fixed = [84, 85, 86, 87, 89, 90, 91, 118, 119, 120, 121, 122, 123, 124, 127, 140, 141, 142, 143, 144, 145, 146, 153, 154, 170];
+        return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
     let lists: &[(u32, u32)] = match id {
         12 => &[(0x5E8390, 29), (0x5E8670, 38), (0x5E8848, 9), (0x5E88B8, 2)],
         _ => return None,
