@@ -440,7 +440,7 @@ pub struct StageRecord {
 /// 0x5E9330 (8 u32), its flip-books 0x5E9350 / 0x5E9370 (32 bytes each) and chunk 75 (placed by the engine); stage
 /// 18's 0x3338F8, its lists 0x5E9A30 .. 0x5E9AF0 and chunks 10, 89, 90, 103, 104; stage 10's 0x32AAC8, its list
 /// 0x5E79D8, its audience 0x5E7C00 / 0x5E7C28 and the chunks it names; stage 9's 0x325578; stage 38's 0x360790.
-// shortcut: stages 2, 5, 9, 10, 12, 14, 18, 19, 36, 37, 38, 40 and 44 only (each stage has its own draw code); upgrade: the other stages' lists
+// shortcut: stages 2, 5, 9, 10, 12, 14, 18, 19, 24, 36, 37, 38, 40 and 44 only (each stage has its own draw code); upgrade: the other stages' lists
 pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     let m = ee::mem::Mem::new(exe);
     if id == 14 {
@@ -526,6 +526,16 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16));
         let fixed = [13, 22, 23, 24, 25, 26, 43, 44, 45, 46, 47, 64, 65, 78, 188, 190, 191, 192];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 24 {
+        // stage 24's draw code 0x344080 (kumite_doa2::stage::twenty_four): the list 0x5EF390, the walls 0x5EF530, 65, 69,
+        // the parts seen from three sides 0x5EF620..0x5EF738, the lamps 15..17, 53, the pillars 27, 31, 35, the doors 66,
+        // 70 (not its debug floor 0 nor the black-lit 2..4 copies the converter's own guess kept).
+        // shortcut: the glare 62 and the sparks 98..103 are left out (not ported)
+        let list = [18, 19, 20, 21, 22, 23, 28, 32, 36, 40, 52, 75, 24, 72, 76, 61, 77, 73, 26, 55];
+        let walls = [71, 67, 68, 63, 64, 41, 51, 79, 78, 80, 54, 56, 57, 58, 39, 14, 1, 59, 60, 74];
+        let rest = (2..=13).chain(42..=50).chain([65, 69, 15, 16, 17, 53, 27, 31, 35, 66, 70]);
+        return Some(list.into_iter().chain(walls).chain(rest).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 40 {
         // stage 40's draw code 0x363248 in a VERSUS fight (variant 0): the chunks it draws, all where the stage has them
