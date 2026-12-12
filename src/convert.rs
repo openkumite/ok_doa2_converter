@@ -440,7 +440,7 @@ pub struct StageRecord {
 /// 0x5E9330 (8 u32), its flip-books 0x5E9350 / 0x5E9370 (32 bytes each) and chunk 75 (placed by the engine); stage
 /// 18's 0x3338F8, its lists 0x5E9A30 .. 0x5E9AF0 and chunks 10, 89, 90, 103, 104; stage 10's 0x32AAC8, its list
 /// 0x5E79D8, its audience 0x5E7C00 / 0x5E7C28 and the chunks it names; stage 9's 0x325578; stage 38's 0x360790.
-// shortcut: stages 2, 5, 8, 9, 10, 12, 14, 18, 19, 24, 36, 37, 38, 40 and 44 only (each stage has its own draw code); upgrade: the other stages' lists
+// shortcut: stages 2, 5, 8, 9, 10, 12, 14, 18, 19, 20, 24, 36, 37, 38, 40 and 44 only (each stage has its own draw code); upgrade: the other stages' lists
 pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     let m = ee::mem::Mem::new(exe);
     if id == 14 {
@@ -526,6 +526,16 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16));
         let fixed = [13, 22, 23, 24, 25, 26, 43, 44, 45, 46, 47, 64, 65, 78, 188, 190, 191, 192];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 20 {
+        // stage 20's draw code 0x33B6F0 in a VERSUS fight: the chunks it draws (ee: frames 1397..1900 of doa2draw's s3/e20
+        // run), kumite_doa2::stage::twenty placing the glows 48 / 50, the rails and the moon 58.
+        // shortcut: 72..81, 142..152, 158 and 159 (drawn only in the round's first 1.5 s, by 0x33DA60), the flyer 47 and
+        // the birds 67 are left out; upgrade with them
+        let list = (2..=40).chain([48, 50, 52, 54, 56, 58, 59, 61, 62, 63, 65, 66]).chain(68..=71).chain(82..=89);
+        let list = list.chain([91, 92, 94, 95]).chain(99..=103).chain([106, 107, 109, 110]).chain(114..=117);
+        let list = list.chain([119, 120]).chain(125..=130).chain(135..=141).chain(153..=157).chain([160]);
+        return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 8 {
         // stage 8's draw code 0x321F00 in a VERSUS fight, the floor whole: the chunks it draws (ee: frames 1397..1900 of
