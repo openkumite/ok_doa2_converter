@@ -491,6 +491,15 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let fixed = [84, 85, 86, 87, 89, 90, 91, 118, 119, 120, 121, 122, 123, 124, 127, 140, 141, 142, 143, 144, 145, 146, 153, 154, 170];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
+    if id == 5 {
+        // stage 5's draw code 0x31DB68 in a fight: the sky 0x5E6890, lists 0x5E6BA8, 0x5E6680, 0x5E66A8, the flip-book
+        // 0x5E68C8, the turbines' poles 0x5E66B8 and blades 144, the sea 0x5E6878 / 0x5E6888, the deck 0x5E6B78 /
+        // 0x5E6B80, the railings' posts 0x5E67B8 and rails 0x5E6758, and 98, 99, 123, 124, 145
+        let lists = [(0x5E6890, 6), (0x5E6BA8, 6), (0x5E6680, 10), (0x5E66A8, 4), (0x5E68C8, 8), (0x5E66B8, 5), (0x5E6878, 4), (0x5E6888, 1), (0x5E6B78, 1), (0x5E6B80, 9), (0x5E67B8, 24), (0x5E6758, 24)];
+        let m = &m;
+        let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16)).chain([98, 99, 123, 124, 144, 145]);
+        return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
     let lists: &[(u32, u32)] = match id {
         12 => &[(0x5E8390, 29), (0x5E8670, 38), (0x5E8848, 9), (0x5E88B8, 2)],
         _ => return None,
