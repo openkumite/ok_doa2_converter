@@ -471,8 +471,10 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     }
     if id == 38 {
         // stage 38's draw code 0x360790: its tables 0x5F7600 .. 0x5F7970 (lists, the bolts' and the flip-book's frames,
-        // 0 ends a list) and the chunks it names (the arms, the smoke, the wheels, the flash, the skies, the water 171)
-        let list = (0..0xDC).map(|k| m.rd32(0x5F7600 + 4 * k) as u16).filter(|&c| c != 0);
+        // 0 ends a list) and the chunks it names (the arms, the smoke, the wheels, the flash, the skies, the water 171);
+        // the water's rings 0x5E1F08 (0x30DD70) and splashes 0x5E2278 (0x30EDB0: chunk and alpha by frame)
+        let water = (0..10).map(|k| m.rd32(0x5E1F08 + 4 * k)).chain((0..36).map(|k| m.rd32(0x5E2278 + 8 * k)));
+        let list = (0..0xDC).map(|k| m.rd32(0x5F7600 + 4 * k)).chain(water).map(|c| c as u16).filter(|&c| c != 0);
         let fixed = [49, 50, 51, 52, 54, 55, 56, 83, 84, 85, 86, 87, 88, 89, 111, 124, 125, 126, 127, 128, 129, 153, 154, 155, 171];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
