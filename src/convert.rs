@@ -491,6 +491,38 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let fixed = [84, 85, 86, 87, 89, 90, 91, 118, 119, 120, 121, 122, 123, 124, 127, 140, 141, 142, 143, 144, 145, 146, 153, 154, 170];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
+    if id == 5 {
+        // stage 5's draw code 0x31DB68 in a fight: the sky 0x5E6890, lists 0x5E6BA8, 0x5E6680, 0x5E66A8, the flip-book
+        // 0x5E68C8, the turbines' poles 0x5E66B8 and blades 144, the sea 0x5E6878 / 0x5E6888, the deck 0x5E6B78 /
+        // 0x5E6B80, the railings' posts 0x5E67B8 and rails 0x5E6758, and 98, 99, 123, 124, 145
+        let lists = [(0x5E6890, 6), (0x5E6BA8, 6), (0x5E6680, 10), (0x5E66A8, 4), (0x5E68C8, 8), (0x5E66B8, 5), (0x5E6878, 4), (0x5E6888, 1), (0x5E6B78, 1), (0x5E6B80, 9), (0x5E67B8, 24), (0x5E6758, 24)];
+        let m = &m;
+        let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16)).chain([98, 99, 123, 124, 144, 145]);
+        return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 37 {
+        // stage 37's draw code 0x35BFC8 in a fight: list 0x5F4AB8, the gate posts' 0x5F4B40 / 0x5F4B48, the wall cells'
+        // lists 0x5F4CD0 .. 0x5F4DA0 and the fence panels' 0x5F5230 .. 0x5F5288 (8 bytes apart, ended by 0), and
+        // 50, 51, 70, 71
+        let m = &m;
+        let cells = (0..27).map(|k| (0x5F4CD0 + 8 * k, 4)).chain((0..12).map(|k| (0x5F5230 + 8 * k, 8)));
+        let lists = [(0x5F4AB8, 7), (0x5F4B40, 3), (0x5F4B48, 3)].into_iter().chain(cells);
+        let list = lists.flat_map(|(at, n)| (0..n).map(move |k| u16::from(m.rd8(at + k)))).filter(|&c| c != 0).chain([0, 50, 51, 70, 71]);
+        return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 19 {
+        // stage 19's draw code 0x335208 on the upper floor: the chunks its code and tables (0x5E9C60, 0x5EA130 ..
+        // 0x5EAD00) name
+        let mut list = vec![0, 1, 2, 3, 5, 6, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 32, 36, 38, 39, 83, 84, 90, 91, 92, 93, 142, 148, 208, 209, 210];
+        list.extend((40..=74).chain(95..=124).chain(153..=176).chain(180..=203).chain([206, 207]).chain(222..=230).filter(|c| ![164, 177, 178, 179, 211].contains(c)));
+        return Some(list.into_iter().map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 36 {
+        // stage 36's draw code 0x3555F8 in a fight: the chunks its code names (the board's frame, the floor, the cage,
+        // its sides and doors, the towers and lamps)
+        let list = [0, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 75, 76, 77, 79, 80, 81, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92];
+        return Some(list.into_iter().map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
     let lists: &[(u32, u32)] = match id {
         12 => &[(0x5E8390, 29), (0x5E8670, 38), (0x5E8848, 9), (0x5E88B8, 2)],
         _ => return None,
