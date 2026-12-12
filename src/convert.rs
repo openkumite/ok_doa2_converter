@@ -462,11 +462,11 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         // stage 9's draw code 0x325578: its lists (0x5E7178 .. 0x5E73F8) and the chunks it names (the shaft's walls,
         // cage and wheels, gates, rungs, the lift's floor, doors, lamps and corners; before the clock's 0x21B the intro's
         // floor 142..145 with its doors 65..72, 137 (0x325FC4) and the pit's machinery 5, 12, 33, 64, 84, 85, 138
-        // (0x3267A4))
+        // (0x3267A4)), and the flare 233 0x32A748 places before the camera
         let lists = [(0x5E71F8, 24), (0x5E71B8, 15), (0x5E7178, 15), (0x5E72C0, 43), (0x5E7258, 8), (0x5E7278, 17), (0x5E7370, 32), (0x5E73F8, 5)];
         let m = &m;
         let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16));
-        let fixed = [5, 12, 25, 33, 40, 41, 42, 43, 44, 48, 49, 50, 51, 53, 54, 58, 59, 64, 65, 66, 67, 68, 69, 70, 71, 72, 77, 79, 80, 82, 83, 84, 85, 90, 119, 134, 135, 137, 138, 141, 142, 143, 144, 145, 170, 171];
+        let fixed = [5, 12, 25, 33, 40, 41, 42, 43, 44, 48, 49, 50, 51, 53, 54, 58, 59, 64, 65, 66, 67, 68, 69, 70, 71, 72, 77, 79, 80, 82, 83, 84, 85, 90, 119, 134, 135, 137, 138, 141, 142, 143, 144, 145, 170, 171, 233];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 38 {
