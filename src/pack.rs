@@ -174,7 +174,8 @@ const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 /// the height in 1/1024 m), then what a variant's setup builds past it (stage 19's 0x3049E4: the points and edges again
 /// at +0x18000 with the executable's 0x5C9B28 / 0x5C9C58 and 37 edges more) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
 /// "max", "rows", "row", "grid", "edges", "points", "edge_list", "level"} or {"flat"}], "vs": true, "storm"}}, the values
-/// 0x3053B8 sets, run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls); "vs": an arena of
+/// 0x3053B8 sets, run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls), each with the stage's
+/// "objects" (`objects`) when it has them; "vs": an arena of
 /// VERSUS's stage list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC); "storm": stage 38's and 44's draw tables (`storm`).
 fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     if boot != GROUND.0 {
@@ -197,6 +198,11 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
             }
         }
         std::fs::write(dir.join(&file), &data)?;
+        if let Some(o) = objects(&m, id, files) {
+            for g in ground.iter_mut().filter_map(Value::as_object_mut) {
+                g.insert("objects".into(), o.clone());
+            }
+        }
         let mut entry = serde_json::Map::new();
         entry.insert("file".into(), json!(file));
         entry.insert("ground".into(), json!(ground));
@@ -214,6 +220,48 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     }
     std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
+}
+
+/// The stage's objects the walls code meets before the walls (`kumite_doa2::objects`): per object 0x30A8F0's out
+/// [x, y, z, width x (+0x10), height (+0x14), width z (+0x18)], by the stage's get (table 0x5CE198): stage 41
+/// 0x3680F0 (8 posts 0x5F9060 0.5 wide, 2.7 [gp-0x519C] high, then 10 pillars 0x5F90E0 0.4 [gp-0x5198], 10 high), 13
+/// 0x32F508 (8 from 0x5E8A50, 0x40 apart, 0.5 x 0.7 [gp-0x66C8], 10 high), 42 0x36A308 (4 from 0x5F9490, 0.5, 4 high),
+/// and the stage model's chunks' middles (their bounding spheres, R+0x10; the nodes 0x534170 point at): 19 0x3392E8
+/// (the chunks 0x5ECF70, 0.4 [gp-0x6454], 5 high), 1 / 15 / 34 0x36FE68 (0x5FC7E8 [1 on stage 1, 2 on 34, else 0]: +0x44
+/// count, +0x40 the chunks' bytes; 0.25, 3.5 high).
+fn objects(m: &ee::mem::Mem, id: u32, files: &Path) -> Option<Value> {
+    let f = |a: u32| f32::from_bits(m.rd32(a));
+    let at = |a: u32| [f(a), f(a + 4), f(a + 8)];
+    let row = |p: [f32; 3], w: f32, h: f32, wz: f32| json!([p[0], p[1], p[2], w, h, wz]);
+    let gp = 0x652970;
+    let chunks = |list: Vec<u32>, w: f32, h: f32| -> Option<Vec<Value>> {
+        let psp =
+            crate::psp::parse(&std::fs::read(files.join(format!("dat/stage/stage{id:02}/stage{id:02}.psp"))).ok()?)
+                .ok()?;
+        list.iter()
+            .map(|&k| {
+                psp.chunks
+                    .iter()
+                    .find(|c| c.index == k as usize)
+                    .map(|c| row([c.sphere[0], c.sphere[1], c.sphere[2]], w, h, w))
+            })
+            .collect()
+    };
+    let rows = match id {
+        41 => (0..8)
+            .map(|i| row(at(0x5F9060 + 16 * i), 0.5, f(gp - 0x519C), 0.5))
+            .chain((0..10).map(|i| row(at(0x5F90E0 + 16 * i), f(gp - 0x5198), 10.0, f(gp - 0x5198))))
+            .collect(),
+        13 => (0..8).map(|i| row(at(0x5E8A50 + 0x40 * i), 0.5, 10.0, f(gp - 0x66C8))).collect(),
+        42 => (0..4).map(|i| row(at(0x5F9490 + 16 * i), 0.5, 4.0, 0.5)).collect(),
+        19 => chunks((0..4).map(|i| m.rd32(0x5ECF70 + 4 * i)).collect(), f(gp - 0x6454), 5.0)?,
+        1 | 15 | 34 => {
+            let s = m.rd32(0x5FC7E8 + 4 * if id == 34 { 2 } else { u32::from(id == 1) });
+            chunks((0..m.rd32(s + 0x44)).map(|i| u32::from(m.rd8(m.rd32(s + 0x40) + i))).collect(), 0.25, 3.5)?
+        }
+        _ => return None,
+    };
+    Some(Value::Array(rows))
 }
 
 /// Stage 38's draw tables (0x360790 by the frames its task counts, `kumite_doa2::stage::Storm`): "swing" the four
@@ -441,6 +489,13 @@ mod tests {
             (Some(122), Some(0x10))
         );
         assert_eq!(g["stage09"]["ground"][0]["min"][0].as_f64(), Some(-15.0));
+        // (stage 34's first object: chunk 180's middle, as ee's node 0x19C0D80 +0x10 holds it in a VS fight)
+        let o = &g["stage34"]["ground"][0]["objects"];
+        assert_eq!(
+            (o.as_array().map(Vec::len), o[0][0].as_f64(), o[0][2].as_f64()),
+            (Some(4), Some(-0.6500018835067749), Some(-17.5))
+        );
+        assert_eq!(g["stage41"]["ground"][0]["objects"].as_array().map(Vec::len), Some(18));
         assert_eq!((s["turns_a4"][0].as_u64(), s["slow_frames"][8].as_u64()), (Some(0x8000), Some(5)));
         assert_eq!(
             (s["stances"][2]["limbs"][0][3].as_i64(), s["stances"][5]["rot"][1].as_i64()),
