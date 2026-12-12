@@ -49,7 +49,7 @@ fn decode(img: &Chunk, more: &[&Chunk], clut: Option<&Chunk>) -> Option<crate::t
         let (data, psm) = match c.dpsm {
             0x1B => (c.data.iter().take(n).flat_map(|&i| [0, 0, 0, i]).collect(), 0),
             0x24 | 0x2C => {
-                let at = |i: usize| c.data.get(i / 2).map_or(0, |b| if i % 2 == 0 { b & 15 } else { b >> 4 });
+                let at = |i: usize| c.data.get(i / 2).map_or(0, |b| if i.is_multiple_of(2) { b & 15 } else { b >> 4 });
                 ((0..n).flat_map(|i| [0, 0, 0, if c.dpsm == 0x24 { at(i) } else { at(i) << 4 }]).collect(), 0)
             }
             _ => (c.data.clone(), c.dpsm),
@@ -91,9 +91,9 @@ impl Sheet<'_> {
         else {
             return Ok(None);
         };
-        let img = &self.tgs.chunks[k];
-        let clut = (c >= 0 && c < n).then(|| &self.tgs.chunks[c as usize]);
-        let more: Vec<&Chunk> = self.tgs.chunks[k + 1..].iter().take_while(|c| c.misc & 3 == 1).collect();
+        let Some(img) = self.tgs.chunks.get(k) else { return Ok(None) };
+        let clut = if c >= 0 { self.tgs.chunks.get(c as usize) } else { None };
+        let more: Vec<&Chunk> = self.tgs.chunks.iter().skip(k + 1).take_while(|c| c.misc & 3 == 1).collect();
         let png = format!("{}_{k}_{}.png", self.name, clut.map_or(-1, |_| i32::from(c)));
         let path = self.dir.join(&png);
         if !path.exists() {
@@ -148,6 +148,9 @@ pub fn write(files: &Path, exe: &[u8], rom: &[crate::rom::RomFile], assets: &Pat
         let pics = (0..5).map(|k| s.sprite(&m, 641 + 5 * block + k, true, None)).collect::<Result<Option<Vec<_>>>>()?;
         fighters.insert(chr.to_string(), pics.context("a fighter's HUD sprites are not its sheet's")?.into());
     }
-    std::fs::write(dir.join("index.json"), serde_json::to_vec(&json!({"sprites": sprites, "fighters": fighters, "glows": glows}))?)?;
+    std::fs::write(
+        dir.join("index.json"),
+        serde_json::to_vec(&json!({"sprites": sprites, "fighters": fighters, "glows": glows}))?,
+    )?;
     Ok(())
 }

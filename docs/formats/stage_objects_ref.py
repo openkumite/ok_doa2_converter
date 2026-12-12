@@ -40,7 +40,7 @@ import stage_ref                  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 PSP = ROOT + '/work/files/dat/stage/stage%02d/stage%02d.psp'
-SCRATCH = '/private/tmp/claude-502/-Users-user-Downloads-doa2-converter/c7e61627-8053-4785-80dd-307c19a5d614/scratchpad/agentF'
+SCRATCH = os.path.join(ROOT, 'work', 'stage_objects')
 
 PSP_ADDR = 0x01000000
 INIT_TAB = 0x5E9D40
