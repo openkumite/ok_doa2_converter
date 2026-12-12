@@ -440,7 +440,7 @@ pub struct StageRecord {
 /// 0x5E9330 (8 u32), its flip-books 0x5E9350 / 0x5E9370 (32 bytes each) and chunk 75 (placed by the engine); stage
 /// 18's 0x3338F8, its lists 0x5E9A30 .. 0x5E9AF0 and chunks 10, 89, 90, 103, 104; stage 10's 0x32AAC8, its list
 /// 0x5E79D8, its audience 0x5E7C00 / 0x5E7C28 and the chunks it names; stage 9's 0x325578; stage 38's 0x360790.
-// shortcut: stages 2, 5, 9, 10, 12, 14, 18, 19, 24, 36, 37, 38, 40 and 44 only (each stage has its own draw code); upgrade: the other stages' lists
+// shortcut: stages 2, 5, 8, 9, 10, 12, 14, 18, 19, 24, 36, 37, 38, 40 and 44 only (each stage has its own draw code); upgrade: the other stages' lists
 pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     let m = ee::mem::Mem::new(exe);
     if id == 14 {
@@ -526,6 +526,16 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let list = lists.into_iter().flat_map(|(at, n)| (0..n).map(move |k| m.rd32(at + 4 * k) as u16));
         let fixed = [13, 22, 23, 24, 25, 26, 43, 44, 45, 46, 47, 64, 65, 78, 188, 190, 191, 192];
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
+    if id == 8 {
+        // stage 8's draw code 0x321F00 in a VERSUS fight, the floor whole: the chunks it draws (ee: frames 1397..1900 of
+        // doa2draw's s3/e08 run; it picks by no camera). Its lists 0x5E6F20 / 0x5E6F38 hold each floor piece whole
+        // (120, 118, 158, 156) or broken (121, 119, 159, 157) by [6530A8..]: the broken ones are left out.
+        // shortcut: the floor breaking (0x32207C) and the small parts 2, 3 and 215 it moves (0x323B9C..0x32430C) are not
+        // ported; upgrade with an engine port of 0x321F00
+        let list = (5..=21).chain(23..=61).chain(78..=103).chain(107..=113).chain([116, 118, 120]).chain(122..=138);
+        let list = list.chain([142, 143, 153, 156, 158]).chain(160..=174).chain(176..=196).chain([198, 200]);
+        return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 24 {
         // stage 24's draw code 0x344080 (kumite_doa2::stage::twenty_four): the list 0x5EF390, the walls 0x5EF530, 65, 69,
