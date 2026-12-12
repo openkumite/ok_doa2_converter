@@ -822,6 +822,12 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 })
                 .collect();
             std::fs::write(dir.join(format!("{id}.cloth.json")), serde_json::to_vec(&cloths)?)?;
+            // the shadow chunks kumite_doa2::shadow places (0x23E3F8): per place the vertices (x, y, z) and triangles
+            let shadows: Vec<serde_json::Value> = model.shadows.iter().map(|s| match s {
+                Some((v, t)) => serde_json::json!({"pos": v.iter().flatten().collect::<Vec<_>>(), "tris": t.iter().flatten().collect::<Vec<_>>()}),
+                None => serde_json::Value::Null,
+            }).collect();
+            std::fs::write(dir.join(format!("{id}.shadow.json")), serde_json::to_vec(&shadows)?)?;
             let thumb = ctx.out.join(format!("images/char/{id}/{id}/{id}_000.png"));
             let mut meta = serde_json::json!({"triangles": tris, "parts": model.parts.len(), "bones": present.len(),
                 "height": (model.height * 100.0).round() / 100.0, "omitted_batches": model.skipped, "animations": n_anim});
