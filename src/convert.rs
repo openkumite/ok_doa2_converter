@@ -286,7 +286,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
     let mut g = gltf::Gltf::default();
     let mut tex_ids: BTreeMap<u32, (usize, bool)> = BTreeMap::new();
     let mut mats: BTreeMap<(Option<u32>, bool, bool, bool), usize> = BTreeMap::new();
-    let mut prims: BTreeMap<(usize, usize, Option<[u32; 10]>), gltf::Prim> = BTreeMap::new();
+    let mut prims: BTreeMap<(usize, usize, u32, Option<[u32; 10]>), gltf::Prim> = BTreeMap::new();
     let mut tris = 0;
     let mut seen = std::collections::HashMap::new();
     for c in chunks {
@@ -314,11 +314,15 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
         // character.md 12): the stages' code shows, hides and moves chunks one by one
         // (and the VU1 program the batch's Q+0x24 picks: 0x2A8840's MSCAL, psp::Chunk::mode)
         let lit = (!prelit).then(|| std::array::from_fn::<f32, 10, _>(|i| c.light.get(i).copied().unwrap_or(c.mode as f32)));
-        let p = prims.entry((mat, c.index, lit.map(|l| l.map(f32::to_bits)))).or_insert_with(|| {
-            let extras = match lit {
+        // (and a list's batch, drawn after the fighters and their shadows: extras "doa2_list" its Q+0x34)
+        let p = prims.entry((mat, c.index, c.list, lit.map(|l| l.map(f32::to_bits)))).or_insert_with(|| {
+            let mut extras = match lit {
                 Some(l) => serde_json::json!({"chunk": c.index, "doa2_light": l}),
                 None => serde_json::json!({"chunk": c.index}),
             };
+            if c.list != 0 {
+                extras["doa2_list"] = c.list.into();
+            }
             gltf::Prim { pos: vec![], nrm: vec![], uv: vec![], idx: vec![], material: Some(mat), col: Some(vec![]), joints: None, weights: None, extras: Some(extras) }
         });
         // (a lit batch's alpha: its colour scale's (qw2 w, 128 = 1), the translucency of floors over the stage's
@@ -338,7 +342,7 @@ pub fn psp_to_glb(name: &str, chunks: &[&crate::psp::Chunk], pngs: &[Option<Vec<
         tris += c.tris.len();
     }
     // pre-lit prims: drop normals (lighting is baked)
-    for ((mat, _, _), p) in prims.iter_mut() {
+    for ((mat, ..), p) in prims.iter_mut() {
         if mats.iter().any(|(k, m)| m == mat && k.2) {
             p.nrm.clear();
         }
