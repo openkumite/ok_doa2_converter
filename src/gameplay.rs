@@ -171,12 +171,11 @@ const STAGES: u32 = 0x2E;
 /// and yaw +0x20 (0x10000 a turn), point +0x24), per character whether 0x2D47B8 lets the camera's light play (0x5B1E30),
 /// and per stage its fog 0x30A4D0 sets (0x5C9EB8, 0x1C bytes: f32 two depths, the GS's F at the second and at the first
 /// (0x2A52D0's [64F59C], [64F5A0], [64F598], [64F594]: 0x2A5268's A + B / depth through them, 0x2A5328 clamped to
-/// 255 - those F), the colour rgb), and stage 38's / 44's flash curve 0x361910 lights light 0 by (0x5F7490, 90 f32 by the
-/// flash's frames).
-const LIGHT_TABLES: [(&str, [u32; 4]); 1] = [("SLUS_200.71", [0x5CA3C0, 0x5B1E30, 0x5C9EB8, 0x5F7490])];
+/// 255 - those F), the colour rgb).
+const LIGHT_TABLES: [(&str, [u32; 3]); 1] = [("SLUS_200.71", [0x5CA3C0, 0x5B1E30, 0x5C9EB8])];
 
 /// The light tables as JSON (`LIGHT_TABLES`).
-fn light_tables(e: &Exe, t: [u32; 4]) -> Option<Value> {
+fn light_tables(e: &Exe, t: [u32; 3]) -> Option<Value> {
     let f = |a: u32| Some(f32::from_bits(e.u32(a)?));
     let v3 = |a: u32| Some([f(a)?, f(a + 4)?, f(a + 8)?]);
     let light = |r: u32| {
@@ -188,7 +187,6 @@ fn light_tables(e: &Exe, t: [u32; 4]) -> Option<Value> {
         "stages": (0..STAGES).map(|s| (0..3).map(|i| light(t[0] + 0x90 * s + 0x30 * i)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
         "chr": (0..CHARACTERS).map(|c| e.byte(t[1] + c)).collect::<Option<Vec<u8>>>()?,
         "fog": (0..STAGES).map(|s| (0..7).map(|i| f(t[2] + 0x1C * s + 4 * i)).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?,
-        "flash": (0..90).map(|k| f(t[3] + 4 * k)).collect::<Option<Vec<_>>>()?,
     }))
 }
 
@@ -286,7 +284,10 @@ fn hit_tables(e: &Exe, t: [u32; 20]) -> Option<Value> {
 /// The 16-byte records from `a` up to the one whose first u16 is 0xFFFF (at most 256), as byte arrays.
 fn rows16(e: &Exe, a: u32) -> Option<Vec<Vec<u8>>> {
     let row = |r: u32| (r..r + 16).map(|b| e.byte(b)).collect::<Option<Vec<u8>>>();
-    (0..256).map(|i| row(a + 16 * i)).take_while(|r| r.as_ref().is_none_or(|r| r[..2] != [0xFF, 0xFF])).collect()
+    (0..256)
+        .map(|i| row(a + 16 * i))
+        .take_while(|r| r.as_ref().is_none_or(|r| r.get(..2) != Some(&[0xFF, 0xFF][..])))
+        .collect()
 }
 
 /// The skeleton task 0x2995E8's tables, per release: (executable, per character a pointer to its 23 bone offsets
@@ -906,10 +907,13 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .into_iter()
             .find(|p| crate::character::motion_files(p).iter().any(|m| name.starts_with(m)))
             .unwrap_or(&name);
-        v["wings"] = (0..)
+        let wings: Value = (0..)
             .map_while(|k| std::fs::read(files.join(format!("dat/char/{pre}{k:02}/{pre}{k:02}.dat"))).ok())
             .map(|d| wings(&d).unwrap_or(Value::Null))
             .collect();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("wings".into(), wings);
+        }
         std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&v)?)?;
         names.push(name);
     }

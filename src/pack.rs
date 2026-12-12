@@ -197,18 +197,20 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
             }
         }
         std::fs::write(dir.join(&file), &data)?;
-        let mut entry = json!({"file": file, "ground": ground});
+        let mut entry = serde_json::Map::new();
+        entry.insert("file".into(), json!(file));
+        entry.insert("ground".into(), json!(ground));
         if let Some(w) = walls(exe, id) {
-            entry["walls"] = w;
+            entry.insert("walls".into(), w);
         }
         if vs.contains(&id) {
-            entry["vs"] = json!(true);
+            entry.insert("vs".into(), json!(true));
         }
         // (stage 44's 0x36D458 points its task at the same tables)
         if matches!(id, 38 | 44) {
-            entry["storm"] = storm(&m);
+            entry.insert("storm".into(), storm(&m));
         }
-        index.insert(format!("stage{id:02}"), entry);
+        index.insert(format!("stage{id:02}"), entry.into());
     }
     std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())

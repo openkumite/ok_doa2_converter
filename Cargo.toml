@@ -2,7 +2,7 @@
 name = "ok_doa2_converter"
 version = "0.1.0"
 edition = "2024"
-description = "Converts your own Dead or Alive 2 Hardcore disc image (PlayStation 2, Japan SLPS-25026) into a pack of its fighters, motions and stages for OpenKumite; with doa2conv, the user's converter, its EE emulator and gallery"
+description = "Converts your own Dead or Alive 2 Hardcore disc image (PlayStation 2, USA SLUS-20071 or Japan SLPS-25026) into a pack of its fighters, motions and stages for OpenKumite; with doa2conv, the user's converter, its EE emulator and gallery"
 license = "MIT"
 publish = false
 
@@ -31,7 +31,7 @@ png = "0.18.1"
 rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-walkdir = "2.5.1"
+walkdir = "3.1.0"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 clap = { version = "4.6.9", features = ["derive"], optional = true }
 
