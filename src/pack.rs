@@ -171,7 +171,8 @@ fn motions(files: &Path, assets: &Path, fighters: &[String]) -> Result<()> {
 const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 
 /// `assets/stage_data/`: each stage's `sNN_dat.bin` as on the disc (+0x10.. its ground grid: u16 rows, the low 12 bits
-/// the height in 1/1024 m) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
+/// the height in 1/1024 m), then what a variant's setup builds past it (stage 19's 0x3049E4: the points and edges again
+/// at +0x18000 with the executable's 0x5C9B28 / 0x5C9C58 and 37 edges more) and `index.json` {"stageNN": {"file", "ground": [per variant 0..3: {"cell", "base", "min",
 /// "max", "rows", "row", "grid", "edges", "points", "edge_list", "level"} or {"flat"}], "vs": true, "storm"}}, the values
 /// 0x3053B8 sets, run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls); "vs": an arena of
 /// VERSUS's stage list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC); "storm": stage 38's and 44's draw tables (`storm`).
@@ -186,21 +187,30 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     let vs: Vec<u32> = (0..64).map(|k| u32::from(m.rd16(0x5C7710 + 2 * k))).take_while(|&s| s != 0xFFFF).collect();
     for id in 0..45u32 {
         let file = format!("s{id:02}_dat.bin");
-        let Ok(data) = std::fs::read(files.join(format!("dat/stage/stage{id:02}/{file}"))) else { continue };
-        let ground = (0..4u64).map(|variant| ground(exe, id, variant, &data)).collect::<Result<Vec<_>>>()?;
+        let Ok(mut data) = std::fs::read(files.join(format!("dat/stage/stage{id:02}/{file}"))) else { continue };
+        let mut ground = Vec::new();
+        for variant in 0..4u64 {
+            let (g, past) = ground_of(exe, id, variant, &data)?;
+            ground.push(g);
+            if past.len() > data.len() {
+                data = past;
+            }
+        }
         std::fs::write(dir.join(&file), &data)?;
-        let mut entry = json!({"file": file, "ground": ground});
+        let mut entry = serde_json::Map::new();
+        entry.insert("file".into(), json!(file));
+        entry.insert("ground".into(), json!(ground));
         if let Some(w) = walls(exe, id) {
-            entry["walls"] = w;
+            entry.insert("walls".into(), w);
         }
         if vs.contains(&id) {
-            entry["vs"] = json!(true);
+            entry.insert("vs".into(), json!(true));
         }
         // (stage 44's 0x36D458 points its task at the same tables)
         if matches!(id, 38 | 44) {
-            entry["storm"] = storm(&m);
+            entry.insert("storm".into(), storm(&m));
         }
-        index.insert(format!("stage{id:02}"), entry);
+        index.insert(format!("stage{id:02}"), entry.into());
     }
     std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
@@ -235,8 +245,9 @@ fn walls(exe: &[u8], id: u32) -> Option<Value> {
     )
 }
 
-/// 0x3053B8 run in ee for stage `id`, `variant`, with its dat file at 0x1000000.
-fn ground(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<Value> {
+/// 0x3053B8 run in ee for stage `id`, `variant`, with its dat file at 0x1000000; with the file as it then is up to the
+/// end of the walls it points at, when past the file.
+fn ground_of(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<(Value, Vec<u8>)> {
     const FILE: u32 = 0x100_0000;
     const BACK: u32 = 0x10;
     let mut c = ee::cpu::Cpu::new(ee::mem::Mem::new(exe));
@@ -254,16 +265,29 @@ fn ground(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<Value> {
         if pc == BACK {
             let f = |a: u32| f64::from(c.m.rf32(GROUND.2 + a));
             let grid = c.m.rd32(GROUND.2 + 0x24);
+            let edges = c.m.rd32(GROUND.2 + 0x2C).checked_sub(FILE).map(|e| e + 8 * c.m.rd32(GROUND.2 + 0x20));
+            // (only what the setup wrote: stage 25's edge count reaches 24 bytes past its file, as the disc has it)
+            let past: Vec<u8> = match edges {
+                Some(end) if grid != 0 && end as usize > data.len() && end < 0x10_0000 => {
+                    (0..end).map(|a| c.m.rd8(FILE + a)).collect()
+                }
+                _ => Vec::new(),
+            };
+            let past =
+                if past.get(data.len()..).is_some_and(|p| p.iter().any(|&b| b != 0)) { past } else { Vec::new() };
             // (no grid: 0x305668 gives 1, or [64B8F0] on stage 14; stage 2 has a grid (walls, attributes, 0x305848)
             // but 0x305668 / 0x3059A8 take it as level at base + 1: "level")
-            return Ok(if grid == 0 {
-                json!({"flat": if id == 14 { f64::from(c.m.rf32(0x64B8F0)) } else { 1.0 }})
-            } else {
-                json!({"cell": f(0), "base": f(4), "min": [f(8), f(0xC)], "max": [f(0x10), f(0x14)],
+            return Ok((
+                if grid == 0 {
+                    json!({"flat": if id == 14 { f64::from(c.m.rf32(0x64B8F0)) } else { 1.0 }})
+                } else {
+                    json!({"cell": f(0), "base": f(4), "min": [f(8), f(0xC)], "max": [f(0x10), f(0x14)],
                     "rows": c.m.rd32(GROUND.2 + 0x18), "row": c.m.rd32(GROUND.2 + 0x1C), "grid": grid.wrapping_sub(FILE),
                     "edges": c.m.rd32(GROUND.2 + 0x20), "points": c.m.rd32(GROUND.2 + 0x28).checked_sub(FILE),
                     "edge_list": c.m.rd32(GROUND.2 + 0x2C).checked_sub(FILE), "level": id == 2})
-            });
+                },
+                past,
+            ));
         }
         let ins = c.fetch(pc);
         match c.exec(pc, ins) {

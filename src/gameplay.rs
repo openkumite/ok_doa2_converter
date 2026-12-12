@@ -140,13 +140,15 @@ const SCRIPT_TABLES: [(&str, [u32; 15]); 1] = [(
 /// 12 {s32 pitch, f32 speed} by an attack's byte 0x21 and the victim's +0x45 (pointers at 0x5324B0), per character
 /// the speed (0x532528) and the lowest height (0x532590; x the f32 at 0x64B4B4), the jumps' (0x29EF50 / 0x29F058) 3 x 3
 /// {s32 frames, f32 way} by +0x43 / +0x44 (0x5324C0), their f32 fall and x / z slowing (0x532518) and the f32 taken
-/// off the first speed (0x64B4BC)).
+/// off the first speed (0x64B4BC), the wall throws' 0x14-byte records {character, -, action u16, new action u16, -,
+/// f32 farthest (0: any), f32 place (0: none), u8 the hit's side} (0x5AB7D8, 0x2BEF30: 0xFFFF ends; [64FC48] keeps a
+/// record's address)).
 // shortcut: SLUS_200.71 only, like COMMON_LISTS.
-const HIT_TABLES: [(&str, [u32; 19]); 1] = [(
+const HIT_TABLES: [(&str, [u32; 20]); 1] = [(
     "SLUS_200.71",
     [
         0x5AC138, 0x5AC120, 0x5AC460, 0x5AE4C0, 0x634990, 0x634998, 0x5AADA8, 0x5AC4E8, 0x532640, 0x532D70, 0x531C70,
-        0x532340, 0x5324B0, 0x532528, 0x532590, 0x64B4B4, 0x5324C0, 0x532518, 0x64B4BC,
+        0x532340, 0x5324B0, 0x532528, 0x532590, 0x64B4B4, 0x5324C0, 0x532518, 0x64B4BC, 0x5AB7D8,
     ],
 )];
 
@@ -220,7 +222,7 @@ fn win_views(e: &Exe, t: u32) -> Option<Vec<Vec<Vec<u32>>>> {
 }
 
 /// The hits' tables as JSON (`HIT_TABLES`).
-fn hit_tables(e: &Exe, t: [u32; 19]) -> Option<Value> {
+fn hit_tables(e: &Exe, t: [u32; 20]) -> Option<Value> {
     let u16at = |a: u32| Some(u16::from_le_bytes([e.byte(a)?, e.byte(a + 1)?]));
     let f64at = |a: u32| Some(f64::from_bits(u64::from(e.u32(a)?) | u64::from(e.u32(a + 4)?) << 32));
     let records =
@@ -274,13 +276,20 @@ fn hit_tables(e: &Exe, t: [u32; 19]) -> Option<Value> {
             "fall": [f(t[17])?, f(t[17] + 4)?, f(t[17] + 8)?],
             "lift": f(t[18])?,
         },
+        "wall_throws": {
+            "base": t[19],
+            "records": records(t[19], 0x14).map(|r| Some(json!([e.byte(r)?, u16at(r + 2)?, u16at(r + 4)?, f(r + 8)?, f(r + 12)?, e.byte(r + 16)?]))).collect::<Option<Vec<_>>>()?,
+        },
     }))
 }
 
 /// The 16-byte records from `a` up to the one whose first u16 is 0xFFFF (at most 256), as byte arrays.
 fn rows16(e: &Exe, a: u32) -> Option<Vec<Vec<u8>>> {
     let row = |r: u32| (r..r + 16).map(|b| e.byte(b)).collect::<Option<Vec<u8>>>();
-    (0..256).map(|i| row(a + 16 * i)).take_while(|r| r.as_ref().is_none_or(|r| r[..2] != [0xFF, 0xFF])).collect()
+    (0..256)
+        .map(|i| row(a + 16 * i))
+        .take_while(|r| r.as_ref().is_none_or(|r| r.get(..2) != Some(&[0xFF, 0xFF][..])))
+        .collect()
 }
 
 /// The skeleton task 0x2995E8's tables, per release: (executable, per character a pointer to its 23 bone offsets
@@ -900,10 +909,13 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .into_iter()
             .find(|p| crate::character::motion_files(p).iter().any(|m| name.starts_with(m)))
             .unwrap_or(&name);
-        v["wings"] = (0..)
+        let wings: Value = (0..)
             .map_while(|k| std::fs::read(files.join(format!("dat/char/{pre}{k:02}/{pre}{k:02}.dat"))).ok())
             .map(|d| wings(&d).unwrap_or(Value::Null))
             .collect();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("wings".into(), wings);
+        }
         std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&v)?)?;
         names.push(name);
     }
