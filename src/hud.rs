@@ -148,6 +148,9 @@ pub fn write(files: &Path, exe: &[u8], rom: &[crate::rom::RomFile], assets: &Pat
         let pics = (0..5).map(|k| s.sprite(&m, 641 + 5 * block + k, true, None)).collect::<Result<Option<Vec<_>>>>()?;
         fighters.insert(chr.to_string(), pics.context("a fighter's HUD sprites are not its sheet's")?.into());
     }
-    std::fs::write(dir.join("index.json"), serde_json::to_vec(&json!({"sprites": sprites, "fighters": fighters, "glows": glows}))?)?;
+    std::fs::write(
+        dir.join("index.json"),
+        serde_json::to_vec(&json!({"sprites": sprites, "fighters": fighters, "glows": glows}))?,
+    )?;
     Ok(())
 }
