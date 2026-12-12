@@ -510,6 +510,12 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         let list = lists.flat_map(|(at, n)| (0..n).map(move |k| u16::from(m.rd8(at + k)))).filter(|&c| c != 0).chain([0, 50, 51, 70, 71]);
         return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
+    if id == 36 {
+        // stage 36's draw code 0x3555F8 in a fight: the chunks its code names (the board's frame, the floor, the cage,
+        // its sides and doors, the towers and lamps)
+        let list = [0, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 75, 76, 77, 79, 80, 81, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92];
+        return Some(list.into_iter().map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
+    }
     let lists: &[(u32, u32)] = match id {
         12 => &[(0x5E8390, 29), (0x5E8670, 38), (0x5E8848, 9), (0x5E88B8, 2)],
         _ => return None,
