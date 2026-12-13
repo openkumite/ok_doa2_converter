@@ -616,10 +616,15 @@ pub fn flip_books(exe: &[u8], id: u32) -> Vec<(Vec<usize>, Vec<u32>)> {
     books.iter().map(|&((c, nc), (l, nl))| (rd(c, nc).into_iter().map(|k| k as usize).collect(), rd(l, nl))).collect()
 }
 
+/// A file under `dat/stage/`, by path components (Windows paths use `\`).
+fn in_stage_dir(p: &Path) -> bool {
+    p.ancestors().any(|a| a.ends_with("dat/stage"))
+}
+
 pub fn stages(ctx: &Ctx) -> Result<()> {
     let exe = crate::character::exe_in(&ctx.src.parent().unwrap_or(&ctx.src).join("raw")).and_then(|p| std::fs::read(p).ok());
     let names = exe.as_deref().map(stage_names).unwrap_or_default();
-    let dirs: Vec<PathBuf> = ctx.files_with_ext("psp").into_iter().filter(|p| p.to_string_lossy().contains("/dat/stage/")).collect();
+    let dirs: Vec<PathBuf> = ctx.files_with_ext("psp").into_iter().filter(|p| in_stage_dir(p)).collect();
     dirs.par_iter().for_each(|p| {
         let r: Result<()> = (|| {
             let psp = crate::psp::parse(&std::fs::read(p)?)?;
@@ -1166,4 +1171,18 @@ pub fn menu(ctx: &Ctx) -> Result<()> {
     let screens = v["screens"].as_object().map(|o| o.len()).unwrap_or(0);
     ctx.add(Asset { kind: "menu".into(), group: "Game menu".into(), name: "menu".into(), files: vec![ctx.rel(&dst)], meta: serde_json::json!({"screens": screens}) });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_files_by_components() {
+        // Built from components, so it has the platform's own separator (`\` on Windows, as walkdir returns).
+        let p = |parts: &[&str]| parts.iter().collect::<PathBuf>();
+        assert!(in_stage_dir(&p(&["C:", "disc", "files", "dat", "stage", "stage01", "stage01.psp"])));
+        assert!(!in_stage_dir(&p(&["C:", "disc", "files", "dat", "chr", "ayane", "ayane.psp"])));
+        assert!(!in_stage_dir(&p(&["C:", "disc", "files", "mydat", "stage", "stage01.psp"])));
+    }
 }
