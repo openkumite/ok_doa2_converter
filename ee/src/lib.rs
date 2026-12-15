@@ -9,7 +9,7 @@ pub mod gs;
 pub mod json;
 pub mod machine;
 pub mod mem;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "standalone"))]
 pub mod wasm;
 
 pub use machine::{button, FileSource, Machine, StepResult};
