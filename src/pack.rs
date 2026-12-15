@@ -54,20 +54,18 @@ pub fn check_boot(cnf: &[u8]) -> Result<(&'static str, &'static str)> {
 
 /// Converts `disc` into the pack folder `out` (made if missing; its `assets/` and manifest replaced).
 pub fn convert(disc: &Path, out: &Path, log: &dyn Fn(&str)) -> Result<()> {
-    let work = out.join(".work");
-    // (doa2conv's modules index the disc's data directly: a panic on a bad disc is an error)
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(disc, out, &work, log)))
-        .map_err(|p| {
-            anyhow!("the disc's data is not as expected: {}", p.downcast_ref::<String>().map_or("", |s| s.as_str()))
-        })
-        .and_then(|r| r);
-    let _ = std::fs::remove_dir_all(&work);
-    r
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        convert_disc(&Disc::open_path(disc)?, &ok_converter_common::io::StdFs(out.to_owned()), log)
+    }))
+    .map_err(|p| {
+        anyhow!("the disc's data is not as expected: {}", p.downcast_ref::<String>().map_or("", |s| s.as_str()))
+    })?
 }
 
-fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()> {
-    log(&format!("[doa2] opening {}", disc.display()));
-    let image = Disc::open_path(disc)?;
+/// Convert the selected disc directly into a folder or a browser pack. The
+/// caller publishes the VFS checkpoint only after this function succeeds.
+pub fn convert_disc(image: &Disc, output: &dyn ok_converter_common::io::Vfs, log: &dyn Fn(&str)) -> Result<()> {
+    log(&format!("[doa2] opening {}", image.image));
     let mut iso = Iso::open(image.data()?)?;
     let mut file = |name: &str| -> Result<Vec<u8>> {
         let (lba, size) = iso.find(name).with_context(|| format!("the disc has no {name}"))?;
@@ -78,45 +76,42 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
     let (rom_lba, rom_size) = iso.find("ROM_00.BIN").context("the disc has no ROM_00.BIN")?;
     let files = crate::rom::read_directory(&exe, u64::from(rom_size))?;
 
-    // doa2conv's layout: raw/<executable>, files/<ROM_00.BIN member>
-    std::fs::create_dir_all(work.join("raw"))?;
-    std::fs::write(work.join("raw").join(boot), &exe)?;
-    let src = work.join("files");
-    let mut n = 0;
+    let src = PathBuf::from("files");
+    let mut members = std::collections::BTreeMap::new();
+    members.insert(Path::new("raw").join(boot), iso.find(boot).context("missing executable")?);
     for f in files.iter().filter(|f| NEEDED.iter().any(|d| f.path.starts_with(d))) {
-        if f.path.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        if f.path.contains(['\\', ':']) || f.path.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
             bail!("ROM_00.BIN member {:?}: not a plain relative path", f.path);
-        }
-        let dest = src.join(&f.path);
-        if let Some(dir) = dest.parent() {
-            std::fs::create_dir_all(dir)?;
         }
         let lba = u32::try_from(f.offset / 2048)
             .ok()
             .and_then(|o| rom_lba.checked_add(o))
             .context("ROM_00.BIN member past the disc")?;
-        std::fs::write(&dest, iso.read_file(lba, f.size as u32)?)?;
-        n += 1;
+        let len = u32::try_from(f.size).context("ROM member too large")?;
+        if f.offset % 2048 != 0 || f.offset.saturating_add(u64::from(len)) > u64::from(rom_size) {
+            bail!("invalid ROM member {}", f.path);
+        }
+        members.insert(src.join(&f.path), (lba, len));
     }
-    log(&format!("[doa2] {n} of {} files of ROM_00.BIN", files.len()));
-
-    let assets = out.join(ASSETS);
-    let _ = std::fs::remove_dir_all(&assets);
+    log(&format!("[doa2] {} of {} files of ROM_00.BIN", members.len() - 1, files.len()));
+    let store = &crate::storage::Storage::Pack { iso: std::sync::Mutex::new(iso), members, output };
+    let assets = PathBuf::from(ASSETS);
+    output.remove_all(ASSETS)?;
     let ctx =
         convert::Ctx { src, out: assets.clone(), assets: Default::default(), errors: Default::default(), ogg: false };
     log("[doa2] fighters and their motions");
-    convert::models(&ctx)?;
+    convert::models_from(&ctx, store)?;
     log("[doa2] stages");
-    convert::stages(&ctx)?;
+    convert::stages_from(&ctx, store)?;
     log("[doa2] fight data");
-    let gameplay = crate::gameplay::write(&ctx.src, &exe, boot, &assets)?;
-    motions(&ctx.src, &assets, &gameplay)?;
-    grounds(&ctx.src, &exe, boot, &assets)?;
+    let gameplay = crate::gameplay::write_from(store, &ctx.src, &exe, boot, &assets)?;
+    motions(store, &ctx.src, &assets, &gameplay)?;
+    grounds(store, &ctx.src, &exe, boot, &assets)?;
     log("[doa2] sounds and music");
-    crate::sound::write(&ctx.src, &files, &exe, boot, &assets)?;
+    crate::sound::write_from(store, &ctx.src, &files, &exe, boot, &assets)?;
     if boot == GROUND.0 {
         log("[doa2] the fight HUD");
-        crate::hud::write(&ctx.src, &exe, &files, &assets)?;
+        crate::hud::write_from(store, &ctx.src, &exe, &files, &assets)?;
     }
 
     let made = ctx.assets.lock().map_err(|_| anyhow!("conversion poisoned"))?.clone();
@@ -138,29 +133,29 @@ fn write(disc: &Path, out: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<()>
         "pack": KIND,
         "format": FORMAT,
         "source": {"disc": disc_id, "image": image.image},
-        "fingerprint": format!("{:016x}", fingerprint(&assets)?),
+        "fingerprint": format!("{:016x}", fingerprint_vfs(output)?),
         "fighters": fighters,
         "stages": stages,
         "gameplay": gameplay,
         "warnings": warnings,
     });
-    std::fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+    store.write("manifest.json", serde_json::to_string_pretty(&manifest)?)?;
     Ok(())
 }
 
 /// `assets/motion/`: the motion files of the `fighters` and the common one, and their index.
-fn motions(files: &Path, assets: &Path, fighters: &[String]) -> Result<()> {
+fn motions(store: &crate::storage::Storage<'_>, files: &Path, assets: &Path, fighters: &[String]) -> Result<()> {
     let dir = assets.join("motion");
-    std::fs::create_dir_all(&dir)?;
     let mut index = serde_json::Map::new();
     // (the disc names a fighter's motion file by the first 6 letters of its bin's: leifang.bin, leifan.mot)
     for (key, stem) in fighters.iter().map(|n| (n.as_str(), n.get(..6).unwrap_or(n))).chain([("common", "comon")]) {
         let file = format!("{stem}.mot");
-        std::fs::copy(files.join("bin").join(&file), dir.join(&file))
+        store
+            .write(dir.join(&file), store.read(files.join("bin").join(&file))?)
             .with_context(|| format!("the disc has no bin/{file}"))?;
         index.insert(key.into(), file.into());
     }
-    std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
+    store.write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
 }
 
@@ -177,18 +172,17 @@ const GROUND: (&str, u32, u32) = ("SLUS_200.71", 0x3053B8, 0x650784);
 /// 0x3053B8 sets, run in ee (offsets into the file; "edges" the count, 0 / null pointers: no walls), each with the stage's
 /// "objects" (`objects`) when it has them; "vs": an arena of
 /// VERSUS's stage list 0x5C7710 (u16s to 0xFFFF, read at 0x2DBABC); "storm": stage 38's and 44's draw tables (`storm`).
-fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
+fn grounds(store: &crate::storage::Storage<'_>, files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     if boot != GROUND.0 {
         return Ok(());
     }
     let dir = assets.join("stage_data");
-    std::fs::create_dir_all(&dir)?;
     let mut index = serde_json::Map::new();
     let m = ee::mem::Mem::new(exe);
     let vs: Vec<u32> = (0..64).map(|k| u32::from(m.rd16(0x5C7710 + 2 * k))).take_while(|&s| s != 0xFFFF).collect();
     for id in 0..45u32 {
         let file = format!("s{id:02}_dat.bin");
-        let Ok(mut data) = std::fs::read(files.join(format!("dat/stage/stage{id:02}/{file}"))) else { continue };
+        let Ok(mut data) = store.read(files.join(format!("dat/stage/stage{id:02}/{file}"))) else { continue };
         let mut ground = Vec::new();
         for variant in 0..4u64 {
             let (g, past) = ground_of(exe, id, variant, &data)?;
@@ -197,8 +191,8 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
                 data = past;
             }
         }
-        std::fs::write(dir.join(&file), &data)?;
-        if let Some(o) = objects(&m, id, files) {
+        store.write(dir.join(&file), &data)?;
+        if let Some(o) = objects(store, &m, id, files) {
             for g in ground.iter_mut().filter_map(Value::as_object_mut) {
                 g.insert("objects".into(), o.clone());
             }
@@ -218,7 +212,7 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
         }
         index.insert(format!("stage{id:02}"), entry.into());
     }
-    std::fs::write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
+    store.write(dir.join("index.json"), serde_json::to_vec(&index)?)?;
     Ok(())
 }
 
@@ -229,15 +223,14 @@ fn grounds(files: &Path, exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
 /// and the stage model's chunks' middles (their bounding spheres, R+0x10; the nodes 0x534170 point at): 19 0x3392E8
 /// (the chunks 0x5ECF70, 0.4 [gp-0x6454], 5 high), 1 / 15 / 34 0x36FE68 (0x5FC7E8 [1 on stage 1, 2 on 34, else 0]: +0x44
 /// count, +0x40 the chunks' bytes; 0.25, 3.5 high).
-fn objects(m: &ee::mem::Mem, id: u32, files: &Path) -> Option<Value> {
+fn objects(store: &crate::storage::Storage<'_>, m: &ee::mem::Mem, id: u32, files: &Path) -> Option<Value> {
     let f = |a: u32| f32::from_bits(m.rd32(a));
     let at = |a: u32| [f(a), f(a + 4), f(a + 8)];
     let row = |p: [f32; 3], w: f32, h: f32, wz: f32| json!([p[0], p[1], p[2], w, h, wz]);
     let gp = 0x652970;
     let chunks = |list: Vec<u32>, w: f32, h: f32| -> Option<Vec<Value>> {
-        let psp =
-            crate::psp::parse(&std::fs::read(files.join(format!("dat/stage/stage{id:02}/stage{id:02}.psp"))).ok()?)
-                .ok()?;
+        let psp = crate::psp::parse(&store.read(files.join(format!("dat/stage/stage{id:02}/stage{id:02}.psp"))).ok()?)
+            .ok()?;
         list.iter()
             .map(|&k| {
                 psp.chunks
@@ -356,17 +349,27 @@ fn ground_of(exe: &[u8], id: u32, variant: u64, data: &[u8]) -> Result<(Value, V
 
 /// FNV-1a 64 of every file under `dir`: its path (relative, `/`) then its bytes, in path order.
 pub fn fingerprint(dir: &Path) -> Result<u64> {
-    let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.into_path())
-        .collect();
+    fingerprint_tree(&ok_converter_common::io::StdFs(dir.to_owned()), "")
+}
+
+fn fingerprint_vfs(files: &dyn ok_converter_common::io::Vfs) -> Result<u64> {
+    fingerprint_tree(files, ASSETS)
+}
+
+fn fingerprint_tree(files: &dyn ok_converter_common::io::Vfs, root: &str) -> Result<u64> {
+    let mut paths = Vec::new();
+    let mut dirs = vec![PathBuf::new()];
+    while let Some(dir) = dirs.pop() {
+        for entry in files.list(&ok_converter_common::io::join(root, &dir.to_string_lossy().replace('\\', "/")))? {
+            let path = dir.join(entry.name);
+            if entry.is_dir { dirs.push(path) } else { paths.push(path) }
+        }
+    }
     paths.sort();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for p in paths {
-        let rel = p.strip_prefix(dir).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-        for b in rel.bytes().chain(std::fs::read(&p)?) {
+        let rel = p.to_string_lossy().replace('\\', "/");
+        for b in rel.bytes().chain(files.read(&ok_converter_common::io::join(root, &rel))?) {
             hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
@@ -507,6 +510,23 @@ mod tests {
         assert_eq!((index["leifang"].as_str(), index["common"].as_str()), (Some("leifan.mot"), Some("comon.mot")));
         assert_eq!(std::fs::read(out.join(format!("{ASSETS}/motion/kasumi.mot"))).unwrap().len(), 1_107_876);
         assert!(!out.join(".work").exists());
+        use ok_converter_common::io::{PackVfs, StdStore, Vfs};
+        let reopen = || {
+            PackVfs::open(
+                Box::new(StdStore::open(&out.join("doa2.pack")).unwrap()),
+                Box::new(StdStore::open(&out.join("doa2.idx")).unwrap()),
+            )
+            .unwrap()
+        };
+        let pack = reopen();
+        convert_disc(&Disc::open_path(Path::new(&disc)).unwrap(), &pack, &|_| {}).unwrap();
+        pack.checkpoint(&[]).unwrap();
+        drop(pack);
+        let stored = reopen();
+        let saved: Value = serde_json::from_slice(&stored.read("manifest.json").unwrap()).unwrap();
+        assert_eq!(saved["fingerprint"], m["fingerprint"]);
+        assert_eq!(fingerprint_vfs(&stored).unwrap(), fingerprint(&out.join(ASSETS)).unwrap());
+        drop(stored);
         std::fs::remove_dir_all(&out).unwrap();
     }
 }

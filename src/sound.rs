@@ -29,6 +29,17 @@ const TABLES: [(&str, [u32; 9]); 1] =
     [("SLUS_200.71", [0x5A47C0, 0x5A49B8, 0x5A4CA0, 0x5A5838, 0x4F9F40, 0x5A4F10, 0x5A51C8, 0x4F08C8, 0x4F0E28])];
 
 pub fn write(files: &Path, rom: &[RomFile], exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
+    write_from(&crate::storage::Storage::Gallery, files, rom, exe, boot, assets)
+}
+
+pub(crate) fn write_from(
+    store: &crate::storage::Storage<'_>,
+    files: &Path,
+    rom: &[RomFile],
+    exe: &[u8],
+    boot: &str,
+    assets: &Path,
+) -> Result<()> {
     let Some(&(_, [bd_t, hd_t, voice_t, id_t, chr_t, stream_t, bgm_t, bgm_chr_t, vs_t])) =
         TABLES.iter().find(|t| t.0 == boot)
     else {
@@ -45,9 +56,9 @@ pub fn write(files: &Path, rom: &[RomFile], exe: &[u8], boot: &str, assets: &Pat
     let mut banks = Map::new();
     let mut bank = |name: &str| -> Result<()> {
         if !banks.contains_key(name) {
-            let hd = std::fs::read(files.join(format!("sound/{name}.hd")))?;
-            let bd = std::fs::read(files.join(format!("sound/{name}.bd")))?;
-            banks.insert(name.into(), notes(name, &hd, &bd, &out).with_context(|| format!("sound/{name}.hd"))?);
+            let hd = store.read(files.join(format!("sound/{name}.hd")))?;
+            let bd = store.read(files.join(format!("sound/{name}.bd")))?;
+            banks.insert(name.into(), notes(store, name, &hd, &bd, &out).with_context(|| format!("sound/{name}.hd"))?);
         }
         Ok(())
     };
@@ -80,10 +91,9 @@ pub fn write(files: &Path, rom: &[RomFile], exe: &[u8], boot: &str, assets: &Pat
     for i in streams.iter().filter(|&&i| i != 0xFFFF).map(|&i| u32::from(i)).chain(sys) {
         let p = path(i)?;
         let wav = format!("vb/{}.wav", p.trim_start_matches("sound/").rsplit_once('.').map_or(p, |s| s.0));
-        let pcm = crate::audio::decode_psadpcm(&std::fs::read(files.join(p))?, true);
-        std::fs::create_dir_all(out.join(&wav).parent().context("a vb path")?)?;
+        let pcm = crate::audio::decode_psadpcm(&store.read(files.join(p))?, true);
         // (PCSX2 M3: a win quote matches at 1.06 x 22050 Hz; 2000 / 4096 x 48000 = 23437.5 Hz taken)
-        crate::audio::write_wav(&out.join(&wav), &pcm, 23438, 1)?;
+        crate::audio::write_wav_from(store, &out.join(&wav), &pcm, 23438, 1)?;
         vb.insert(i.to_string(), wav.into());
     }
     // the music: BGM id -> file; the VS rotation's tracks converted
@@ -95,25 +105,24 @@ pub fn write(files: &Path, rom: &[RomFile], exe: &[u8], boot: &str, assets: &Pat
     let bgm_of_chr: Vec<u8> =
         (0..32).map(|c| e.byte(bgm_chr_t + c)).collect::<Option<_>>().context("no BGM per character")?;
     let vs_bgm: Vec<u8> = (0..12).map(|k| e.byte(vs_t + k)).collect::<Option<_>>().context("no VS rotation")?;
-    std::fs::create_dir_all(out.join("music"))?;
     for &c in &vs_bgm {
         let stem = bgm_of_chr.get(usize::from(c)).and_then(|&b| bgm.get(usize::from(b))).context("a VS track")?;
         let flac = out.join(format!("music/{stem}.flac"));
-        if !flac.exists() {
-            let pcm = crate::audio::decode_int(&std::fs::read(files.join(format!("sound/{stem}.int")))?, 0x200);
+        if !store.exists(&flac) {
+            let pcm = crate::audio::decode_int(&store.read(files.join(format!("sound/{stem}.int")))?, 0x200);
             let pcm = ok_converter_common::psx::Pcm { rate: 48000, channels: 2, samples: pcm };
-            std::fs::write(&flac, ok_converter_common::psx::flac(&pcm)?)?;
+            store.write(&flac, ok_converter_common::psx::flac(&pcm)?)?;
         }
     }
     let index = json!({"banks": banks, "voices": voices, "streams": streams, "files": vb, "bgm": bgm,
         "bgm_of_chr": bgm_of_chr, "vs_bgm": vs_bgm});
-    std::fs::write(out.join("sound.json"), serde_json::to_vec(&index)?)?;
+    store.write(out.join("sound.json"), serde_json::to_vec(&index)?)?;
     Ok(())
 }
 
 /// A bank's samples written (`bank/<name>/<vagi>.wav`) and program 0's key map: note -> its split's samples of
 /// velocity 127 with their speed and gain (the IECS layout: docs/formats/menu_ref.py hd_programs, SCEI's field order).
-fn notes(name: &str, hd: &[u8], bd: &[u8], out: &Path) -> Option<Value> {
+fn notes(store: &crate::storage::Storage<'_>, name: &str, hd: &[u8], bd: &[u8], out: &Path) -> Option<Value> {
     let u16_ = |o: usize| Some(u16::from_le_bytes([*hd.get(o)?, *hd.get(o + 1)?]));
     let u32_ = |o: usize| Some(u32::from_le_bytes(hd.get(o..o + 4)?.try_into().ok()?));
     let chunk = |tag: &[u8]| -> Option<(usize, Vec<u32>)> {
@@ -131,7 +140,6 @@ fn notes(name: &str, hd: &[u8], bd: &[u8], out: &Path) -> Option<Value> {
         .map(|&o| Some((u32_(vi + o as usize)? as usize, u16_(vi + o as usize + 4)?)))
         .collect::<Option<_>>()?;
     let dir = out.join("bank").join(name);
-    std::fs::create_dir_all(&dir).ok()?;
     let mut written = vec![false; vag.len()];
     let mut map = Map::new();
     let p = pi + *po.first()? as usize;
@@ -155,7 +163,8 @@ fn notes(name: &str, hd: &[u8], bd: &[u8], out: &Path) -> Option<Value> {
             if !*seen {
                 let end = vag.iter().map(|x| x.0).filter(|&e| e > off).min().unwrap_or(bd.len()).min(bd.len());
                 let pcm = crate::audio::decode_psadpcm(bd.get(off..end)?, true);
-                crate::audio::write_wav(&dir.join(format!("{v}.wav")), &pcm, u32::from(rate.max(1000)), 1).ok()?;
+                crate::audio::write_wav_from(store, &dir.join(format!("{v}.wav")), &pcm, u32::from(rate.max(1000)), 1)
+                    .ok()?;
                 *seen = true;
             }
             layers.push((v, base, sdetune, svol));

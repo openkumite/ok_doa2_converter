@@ -6,6 +6,11 @@ research tool that converts every asset of the disc into modern formats, runs th
 emulator and serves a local HTML5 gallery (`--features cli`; docs/doa2conv.md). Dead or Alive 2 in OpenKumite is an
 alpha.
 
+The OpenKumite browser worker calls `pack::convert_disc` with a data track and a
+`PackVfs`. It reads individual ROM members on demand and publishes the pack index
+after a successful conversion. Native builds use the same conversion with a folder.
+The real-disc test compares both outputs after reopening the pack.
+
 > **Unofficial.** ok_doa2_converter is not affiliated with, endorsed or sponsored by Koei Tecmo. Dead or Alive is a
 > trademark of Koei Tecmo. This repository contains no game data: you need your own legally obtained disc, which the
 > converter reads on your computer. Do not ask for, or share, disc images or converted files.
