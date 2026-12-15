@@ -11,7 +11,7 @@ pub fn write_gallery(dir: &Path) -> Result<()> {
     std::fs::write(dir.join("index.html"), html)?;
     Ok(())
 }
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -265,7 +265,11 @@ pub fn icons(ctx: &Ctx) -> Result<()> {
 
 /// Decode a .tgs into PNG bytes per texture ordinal (None where an image failed to decode).
 pub fn texture_pngs(tgs: &Path) -> Vec<Option<Vec<u8>>> {
-    let Ok(d) = std::fs::read(tgs) else { return vec![] };
+    texture_pngs_from(&crate::storage::Storage::Gallery, tgs)
+}
+
+pub(crate) fn texture_pngs_from(store:&crate::storage::Storage<'_>,tgs: &Path) -> Vec<Option<Vec<u8>>> {
+    let Ok(d) = store.read(tgs) else { return vec![] };
     let Ok(t) = crate::tex::parse(&d) else { return vec![] };
     t.images().iter().map(|i| i.as_ref().and_then(|i| crate::tex::png_bytes(i).ok())).collect()
 }
@@ -622,20 +626,31 @@ fn in_stage_dir(p: &Path) -> bool {
 }
 
 pub fn stages(ctx: &Ctx) -> Result<()> {
-    let exe = crate::character::exe_in(&ctx.src.parent().unwrap_or(&ctx.src).join("raw")).and_then(|p| std::fs::read(p).ok());
+    stages_from(ctx, &crate::storage::Storage::Gallery)
+}
+
+pub(crate) fn stages_from(ctx: &Ctx, store: &crate::storage::Storage<'_>) -> Result<()> {
+    let exe = crate::character::RELEASES.iter().map(|r|ctx.src.parent().unwrap_or(&ctx.src).join("raw").join(r.0)).find(|p| store.exists(p)).and_then(|p| store.read(p).ok());
     let names = exe.as_deref().map(stage_names).unwrap_or_default();
-    let dirs: Vec<PathBuf> = ctx.files_with_ext("psp").into_iter().filter(|p| in_stage_dir(p)).collect();
-    dirs.par_iter().for_each(|p| {
+    let dirs: Vec<PathBuf> = match store {
+        crate::storage::Storage::Gallery => ctx.files_with_ext("psp"),
+        crate::storage::Storage::Pack{members,..} => members.keys().filter(|p|p.extension().is_some_and(|e|e.eq_ignore_ascii_case("psp"))).cloned().collect(),
+    }.into_iter().filter(|p| in_stage_dir(p)).collect();
+    #[cfg(target_arch="wasm32")]
+    let entries = dirs.iter();
+    #[cfg(not(target_arch="wasm32"))]
+    let entries = dirs.par_iter();
+    entries.for_each(|p| {
         let r: Result<()> = (|| {
-            let psp = crate::psp::parse(&std::fs::read(p)?)?;
+            let psp = crate::psp::parse(&store.read(p)?)?;
             let name = Ctx::stem(p);
-            let pngs = texture_pngs(&p.with_extension("tgs"));
+            let pngs = texture_pngs_from(store,&p.with_extension("tgs"));
             // Object-space props (billboards, flip-book frames, debris) are placed by game code: keep them out.
             // Preferred: the game's own normal-state draw list (work/stage_placements/stageNN.json,
             // produced by tools/gen_stage_placements.py from the stage code): drawn chunks only, each
             // instance with its transform. Fallback: leave out chunks modelled around the origin.
             let placements = ctx.src.parent().map(|r| r.join("stage_placements").join(format!("{name}.json")));
-            let placed: Option<Vec<crate::psp::Chunk>> = placements.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| {
+            let placed: Option<Vec<crate::psp::Chunk>> = placements.as_ref().and_then(|f| store.read(f).ok()).and_then(|b| {
                 let v: serde_json::Value = serde_json::from_slice(&b).ok()?;
                 let mut out = vec![];
                 for inst in v["instances"].as_array()? {
@@ -681,18 +696,17 @@ pub fn stages(ctx: &Ctx) -> Result<()> {
             let all: std::collections::BTreeSet<usize> = psp.chunks.iter().map(|c| c.index).collect();
             let local = all.len() - drawn.len();
             // the flip-books' lists by chunk, as image ordinals (an upload's: the image uploads before it, `Tgs::images`)
-            let images: Vec<bool> = std::fs::read(p.with_extension("tgs")).ok().and_then(|d| crate::tex::parse(&d).ok()).map(|t| t.chunks.iter().map(|c| c.misc & 3 == 0).collect()).unwrap_or_default();
+            let images: Vec<bool> = store.read(p.with_extension("tgs")).ok().and_then(|d| crate::tex::parse(&d).ok()).map(|t| t.chunks.iter().map(|c| c.misc & 3 == 0).collect()).unwrap_or_default();
             let ordinal = |u: u32| images.get(u as usize).filter(|&&i| i).map(|_| images[..u as usize].iter().filter(|&&i| i).count() as u32);
             let books = exe.as_deref().zip(name.strip_prefix("stage").and_then(|n| n.parse().ok())).map(|(e, id)| flip_books(e, id)).unwrap_or_default();
             let flips: std::collections::BTreeMap<usize, Vec<u32>> =
                 books.into_iter().filter_map(|(chunks, list)| Some((chunks, list.into_iter().map(ordinal).collect::<Option<Vec<u32>>>()?))).flat_map(|(chunks, l)| chunks.into_iter().map(move |c| (c, l.clone()))).collect();
             let (glb, tris) = psp_to_glb(&name, &world, &pngs, &flips);
             let dir = ctx.out.join("models/stage");
-            std::fs::create_dir_all(&dir)?;
             let out = dir.join(format!("{name}.glb"));
-            std::fs::write(&out, glb)?;
+            store.write(&out, glb)?;
             let thumb = ctx.out.join(format!("images/stage/{name}/{name}"));
-            let thumb = std::fs::read_dir(&thumb).ok().and_then(|rd| {
+            let thumb = matches!(store,crate::storage::Storage::Gallery).then(||std::fs::read_dir(&thumb).ok()).flatten().and_then(|rd| {
                 let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
                 v.sort_by_key(|p| std::cmp::Reverse(std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)));
                 v.first().map(|p| ctx.rel(p))
@@ -716,31 +730,39 @@ pub fn stages(ctx: &Ctx) -> Result<()> {
 }
 
 pub fn models(ctx: &Ctx) -> Result<()> {
+    models_from(ctx, &crate::storage::Storage::Gallery)
+}
+
+pub(crate) fn models_from(ctx: &Ctx, store: &crate::storage::Storage<'_>) -> Result<()> {
     use crate::character::{self as chr, Frame, NBONES};
     use crate::gltf;
     let raw = ctx.src.parent().unwrap_or(&ctx.src).join("raw");
-    let exe_path = chr::exe_in(&raw).unwrap_or_else(|| raw.join(chr::RELEASES[0].0));
-    let exe = chr::Exe::load(&exe_path).map_err(|e| anyhow::anyhow!("{}: {e} (expected next to the unpacked files)", exe_path.display()))?;
+    let release = *chr::RELEASES.iter().find(|r|store.exists(&raw.join(r.0))).context("missing game executable")?;
+    let exe = chr::Exe::from_bytes(release, store.read(raw.join(release.0))?)?;
     let char_root = ctx.src.join("dat/char");
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&char_root)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let mut dirs = store.children(&char_root,true)?;
     dirs.sort();
     // first costume of each character gets the baked moveset
     let mut first: std::collections::HashSet<PathBuf> = Default::default();
     let mut seen = std::collections::HashSet::new();
     for d in &dirs {
         let id = d.file_name().unwrap().to_string_lossy().to_string();
-        if chr::char_index(&id[..3]).is_some() && seen.insert(id[..3].to_string()) && d.join(format!("{id}.psp")).exists() {
+        if chr::char_index(&id[..3]).is_some() && seen.insert(id[..3].to_string()) && store.exists(&d.join(format!("{id}.psp"))) {
             first.insert(d.clone());
         }
     }
-    dirs.par_iter().for_each(|cdir| {
+    #[cfg(target_arch="wasm32")]
+    let entries = dirs.iter();
+    #[cfg(not(target_arch="wasm32"))]
+    let entries = dirs.par_iter();
+    entries.for_each(|cdir| {
         let r: Result<()> = (|| {
             let id = cdir.file_name().unwrap().to_string_lossy().to_string();
-            if chr::char_index(&id[..3.min(id.len())]).is_none() || !cdir.join(format!("{id}.psp")).exists() {
+            if chr::char_index(&id[..3.min(id.len())]).is_none() || !store.exists(&cdir.join(format!("{id}.psp"))) {
                 return Ok(());
             }
-            let model = chr::assemble(&exe, cdir)?;
-            let pngs = texture_pngs(&cdir.join(format!("{id}.tgs")));
+            let model = chr::assemble_from(store,&exe, cdir)?;
+            let pngs = texture_pngs_from(store,&cdir.join(format!("{id}.tgs")));
             let mut g = gltf::Gltf::default();
             // skeleton nodes
             let present: Vec<usize> = (0..NBONES).filter(|&b| model.frames[b].is_some()).collect();
@@ -849,7 +871,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 list.push(p);
             }
             // the face's, the chest's and the hands' morphs (positions; 7 and 8: the hands' normals), by the glb's vertices
-            let face = match std::fs::read(cdir.join(format!("{id}.apv"))) {
+            let face = match store.read(cdir.join(format!("{id}.apv"))) {
                 Ok(apv) => {
                     let costume = model.costume.unwrap_or(0);
                     let ch = chr::char_index(&id[..3]);
@@ -886,7 +908,7 @@ pub fn models(ctx: &Ctx) -> Result<()> {
             let mut reach_clamped = [(0usize, 0usize); 2]; // [legs, arms]
             if first.contains(cdir) {
                 for stem in chr::motion_files(&id[..3]) {
-                    let Ok(md) = std::fs::read(ctx.src.join(format!("bin/{stem}.mot"))) else { continue };
+                    let Ok(md) = store.read(ctx.src.join(format!("bin/{stem}.mot"))) else { continue };
                     let table = crate::motion::table(&md, stem.starts_with("t_"));
                     let wings = model.frames[17].is_some();
                     let mut used = std::collections::HashSet::new();
@@ -937,18 +959,17 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                 }
             }
             let dir = ctx.out.join("models/char");
-            std::fs::create_dir_all(&dir)?;
             let out = dir.join(format!("{id}.glb"));
-            std::fs::write(&out, g.to_glb())?;
+            store.write(&out, g.to_glb())?;
             // the chains kumite_doa2 moves: each with the glb node of its first node joint (the nodes' follow)
             let chains: Vec<serde_json::Value> = model.chains.iter().filter_map(|(j, c)| {
                 let mut c = c.clone();
                 c["joint"] = serde_json::json!(node_of.get(&(NBONES + j))?);
                 Some(c)
             }).collect();
-            std::fs::write(dir.join(format!("{id}.chains.json")), serde_json::to_vec(&chains)?)?;
+            store.write(dir.join(format!("{id}.chains.json")), serde_json::to_vec(&chains)?)?;
             if let Some(face) = face {
-                std::fs::write(dir.join(format!("{id}.face.json")), serde_json::to_vec(&face)?)?;
+                store.write(dir.join(format!("{id}.face.json")), serde_json::to_vec(&face)?)?;
             }
             // the cloths kumite_doa2 moves: each point's vertices as the glb's (their .psp places)
             let cloths: Vec<serde_json::Value> = model
@@ -964,17 +985,17 @@ pub fn models(ctx: &Ctx) -> Result<()> {
                     j
                 })
                 .collect();
-            std::fs::write(dir.join(format!("{id}.cloth.json")), serde_json::to_vec(&cloths)?)?;
+            store.write(dir.join(format!("{id}.cloth.json")), serde_json::to_vec(&cloths)?)?;
             // the shadow chunks kumite_doa2::shadow places (0x23E3F8): per place the vertices (x, y, z) and triangles
             let shadows: Vec<serde_json::Value> = model.shadows.iter().map(|s| match s {
                 Some((v, t)) => serde_json::json!({"pos": v.iter().flatten().collect::<Vec<_>>(), "tris": t.iter().flatten().collect::<Vec<_>>()}),
                 None => serde_json::Value::Null,
             }).collect();
-            std::fs::write(dir.join(format!("{id}.shadow.json")), serde_json::to_vec(&shadows)?)?;
+            store.write(dir.join(format!("{id}.shadow.json")), serde_json::to_vec(&shadows)?)?;
             let thumb = ctx.out.join(format!("images/char/{id}/{id}/{id}_000.png"));
             let mut meta = serde_json::json!({"triangles": tris, "parts": model.parts.len(), "bones": present.len(),
                 "height": (model.height * 100.0).round() / 100.0, "omitted_batches": model.skipped, "animations": n_anim});
-            if thumb.exists() {
+            if store.exists(&thumb) {
                 meta["thumb"] = serde_json::json!(ctx.rel(&thumb));
             }
             if n_anim > 0 {

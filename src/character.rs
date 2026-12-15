@@ -801,11 +801,15 @@ fn materials(chunks: &mut [psp::Chunk], recs: &[([u8; 0x30], [u8; 0x30])]) {
 }
 
 pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
+    assemble_from(&crate::storage::Storage::Gallery, exe,cdir)
+}
+
+pub(crate) fn assemble_from(store:&crate::storage::Storage<'_>,exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let cid = cdir.file_name().context("dir")?.to_string_lossy().to_string();
     let prefix = &cid[..3.min(cid.len())];
     let ch = char_index(prefix).context("unknown character prefix")?;
-    let mut pspd = std::fs::read(cdir.join(format!("{cid}.psp")))?;
-    let dat = std::fs::read(cdir.join(format!("{cid}.dat"))).unwrap_or_default();
+    let mut pspd = store.read(cdir.join(format!("{cid}.psp")))?;
+    let dat = store.read(cdir.join(format!("{cid}.dat"))).unwrap_or_default();
     dat_patches(&mut pspd, &dat);
     let mut p = psp::parse(&pspd)?;
     if let Some(c) = exe.costume_of(ch, &cid) {
@@ -818,9 +822,8 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     let lists = if NO_TABLE_ENTRY.contains(&cid.as_str()) {
         None
     } else {
-        let mut folders: Vec<String> = std::fs::read_dir(cdir.parent().unwrap())?
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().to_string())
+        let mut folders: Vec<String> = store.children(cdir.parent().unwrap(), true)?.into_iter()
+            .filter_map(|p| p.file_name().map(|n|n.to_string_lossy().to_string()))
             .filter(|n| n.starts_with(prefix) && !NO_TABLE_ENTRY.contains(&n.as_str()))
             .collect();
         folders.sort();
@@ -854,14 +857,13 @@ pub fn assemble(exe: &Exe, cdir: &std::path::Path) -> Result<Model> {
     if lists.is_none() {
         let key = |sp: [f32; 4]| sp.map(|x| (x * 10000.0).round() as i32);
         let mut lib: HashMap<[i32; 4], Vec<usize>> = HashMap::new();
-        let mut folders: Vec<String> = std::fs::read_dir(cdir.parent().unwrap())?
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().to_string())
+        let mut folders: Vec<String> = store.children(cdir.parent().unwrap(), true)?.into_iter()
+            .filter_map(|p| p.file_name().map(|n|n.to_string_lossy().to_string()))
             .filter(|n| n.starts_with(prefix) && !NO_TABLE_ENTRY.contains(&n.as_str()))
             .collect();
         folders.sort();
         for (rank, sib) in folders.iter().enumerate() {
-            let (Some(l), Ok(sd)) = (exe.costume_lists(ch, rank), std::fs::read(cdir.parent().unwrap().join(sib).join(format!("{sib}.psp")))) else { continue };
+            let (Some(l), Ok(sd)) = (exe.costume_lists(ch, rank), store.read(cdir.parent().unwrap().join(sib).join(format!("{sib}.psp")))) else { continue };
             let Ok(sp) = psp::parse(&sd) else { continue };
             let sphere_of = |k: usize| sp.chunks.iter().find(|c| c.index == k).map(|c| c.sphere);
             let bones = l[&0xFE].iter().enumerate().map(|(b, &c)| (b, c)).chain(l[&0xFD].iter().enumerate().map(|(j, &c)| (15 + j, c)));

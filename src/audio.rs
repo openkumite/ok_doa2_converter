@@ -38,12 +38,18 @@ pub fn decode_psadpcm(data: &[u8], stop_at_end: bool) -> Vec<i16> {
 }
 
 pub fn write_wav(path: &Path, samples: &[i16], rate: u32, channels: u16) -> Result<()> {
+    write_wav_from(&crate::storage::Storage::Gallery, path,samples,rate,channels)
+}
+
+pub(crate) fn write_wav_from(store:&crate::storage::Storage<'_>,path: &Path, samples: &[i16], rate: u32, channels: u16) -> Result<()> {
     let spec = hound::WavSpec { channels, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-    let mut w = hound::WavWriter::create(path, spec)?;
+    let mut bytes = Vec::new();
+    let mut w = hound::WavWriter::new(std::io::Cursor::new(&mut bytes), spec)?;
     for &s in samples {
         w.write_sample(s)?;
     }
     w.finalize()?;
+    store.write(path, bytes)?;
     Ok(())
 }
 

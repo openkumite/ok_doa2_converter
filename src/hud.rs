@@ -76,6 +76,7 @@ struct Sheet<'a> {
     /// the sheet's first texture entry
     base: i16,
     dir: &'a Path,
+    store: &'a crate::storage::Storage<'a>,
 }
 
 impl Sheet<'_> {
@@ -96,9 +97,9 @@ impl Sheet<'_> {
         let more: Vec<&Chunk> = self.tgs.chunks.iter().skip(k + 1).take_while(|c| c.misc & 3 == 1).collect();
         let png = format!("{}_{k}_{}.png", self.name, clut.map_or(-1, |_| i32::from(c)));
         let path = self.dir.join(&png);
-        if !path.exists() {
+        if !self.store.exists(&path) {
             let pic = decode(img, &more, clut).with_context(|| format!("{}: image {k} does not decode", self.name))?;
-            crate::tex::write_png(&path, &pic)?;
+            self.store.write(&path, crate::tex::png_bytes(&pic)?)?;
         }
         let (dx, dy) = if moved { (u, v) } else { ((img.pos >> 32 & 0x7ff) as u32, (img.pos >> 48 & 0x7ff) as u32) };
         Ok(Some(json!([png, u.saturating_sub(dx), v.saturating_sub(dy), du, dv, w, h])))
@@ -106,12 +107,21 @@ impl Sheet<'_> {
 }
 
 pub fn write(files: &Path, exe: &[u8], rom: &[crate::rom::RomFile], assets: &Path) -> Result<()> {
+    write_from(&crate::storage::Storage::Gallery, files, exe, rom, assets)
+}
+
+pub(crate) fn write_from(
+    store: &crate::storage::Storage<'_>,
+    files: &Path,
+    exe: &[u8],
+    rom: &[crate::rom::RomFile],
+    assets: &Path,
+) -> Result<()> {
     let m = ee::mem::Mem::new(exe);
     let dir = assets.join("hud");
-    std::fs::create_dir_all(&dir)?;
     let sheet = |name: &str, path: &str, base: i16| -> Result<Sheet> {
-        let d = std::fs::read(files.join(path)).with_context(|| path.to_string())?;
-        Ok(Sheet { name: name.into(), tgs: crate::tex::parse(&d)?, base, dir: &dir })
+        let d = store.read(files.join(path)).with_context(|| path.to_string())?;
+        Ok(Sheet { name: name.into(), tgs: crate::tex::parse(&d)?, base, dir: &dir, store })
     };
     let shared =
         [sheet("game", "dat/sprite/game/sprite.tgs", 25)?, sheet("usa", "dat/sprite/game/ext/usa/game_u.tgs", 1505)?];
@@ -148,7 +158,7 @@ pub fn write(files: &Path, exe: &[u8], rom: &[crate::rom::RomFile], assets: &Pat
         let pics = (0..5).map(|k| s.sprite(&m, 641 + 5 * block + k, true, None)).collect::<Result<Option<Vec<_>>>>()?;
         fighters.insert(chr.to_string(), pics.context("a fighter's HUD sprites are not its sheet's")?.into());
     }
-    std::fs::write(
+    store.write(
         dir.join("index.json"),
         serde_json::to_vec(&json!({"sprites": sprites, "fighters": fighters, "glows": glows}))?,
     )?;

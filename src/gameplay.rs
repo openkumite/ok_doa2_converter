@@ -887,14 +887,23 @@ fn face_tables(e: &Exe, t: u32) -> Option<Value> {
 /// Writes `out/gameplay/*.json` from the bins in `files/bin/` and the executable `exe` (named `boot`); returns the
 /// fighters' names.
 pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<String>> {
+    write_from(&crate::storage::Storage::Gallery, files, exe, boot, out)
+}
+
+pub(crate) fn write_from(
+    store: &crate::storage::Storage<'_>,
+    files: &Path,
+    exe: &[u8],
+    boot: &str,
+    out: &Path,
+) -> Result<Vec<String>> {
     let dir = out.join("gameplay");
-    std::fs::create_dir_all(&dir)?;
     let mut names = Vec::new();
-    let mut bins: Vec<_> = std::fs::read_dir(files.join("bin"))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    let mut bins: Vec<_> = store.children(&files.join("bin"), false)?;
     bins.sort();
     for p in bins.iter().filter(|p| p.extension().is_some_and(|e| e == "bin")) {
         let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let d = std::fs::read(p)?;
+        let d = store.read(p)?;
         // (the bins of the intro / ending extras have no command lists: not fighters)
         if name == "anime_cm" || d.u32(4) == Some(0) {
             continue;
@@ -910,16 +919,16 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
             .find(|p| crate::character::motion_files(p).iter().any(|m| name.starts_with(m)))
             .unwrap_or(&name);
         let wings: Value = (0..)
-            .map_while(|k| std::fs::read(files.join(format!("dat/char/{pre}{k:02}/{pre}{k:02}.dat"))).ok())
+            .map_while(|k| store.read(files.join(format!("dat/char/{pre}{k:02}/{pre}{k:02}.dat"))).ok())
             .map(|d| wings(&d).unwrap_or(Value::Null))
             .collect();
         if let Some(o) = v.as_object_mut() {
             o.insert("wings".into(), wings);
         }
-        std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&v)?)?;
+        store.write(dir.join(format!("{name}.json")), serde_json::to_vec(&v)?)?;
         names.push(name);
     }
-    let cm = std::fs::read(files.join("bin/anime_cm.bin")).context("the disc has no bin/anime_cm.bin")?;
+    let cm = store.read(files.join("bin/anime_cm.bin")).context("the disc has no bin/anime_cm.bin")?;
     let table = cm.u32(0).context("bin/anime_cm.bin is empty")?;
     let cm_scripts = scripts(&cm, table, 1024, cm.len() as u32).context("bin/anime_cm.bin's scripts do not parse")?;
     let lists = match COMMON_LISTS.iter().find(|c| c.0 == boot) {
@@ -963,7 +972,7 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
                 .map(|p| e.byte(p))
                 .collect::<Option<_>>()
                 .context("the camera's data is not in the executable")?;
-            std::fs::write(dir.join("camera.bin"), data)?;
+            store.write(dir.join("camera.bin"), data)?;
             let views = win_views(&e, views).context("the win poses' views do not parse")?;
             json!({"base": a, "file": "camera.bin", "win_views": views})
         }
@@ -1006,7 +1015,7 @@ pub fn write(files: &Path, exe: &[u8], boot: &str, out: &Path) -> Result<Vec<Str
                 .collect::<Option<Vec<_>>>()
         });
     let costumes = costumes.flatten().map_or(Value::Null, |c| json!(c));
-    std::fs::write(
+    store.write(
         dir.join("common.json"),
         serde_json::to_vec(
             &json!({"commands": lists, "scripts": cm_scripts, "input": input, "fight": fight, "script": script, "skeleton": skeleton, "hits": hits, "camera": camera, "round": round, "cpu": cpu, "light": light, "faces": faces, "costumes": costumes}),
