@@ -11,3 +11,8 @@ name = "ee"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+
+[features]
+# Only the standalone emulator has a C host. Embedded users provide their own I/O.
+default = ["standalone"]
+standalone = []
