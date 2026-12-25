@@ -551,13 +551,12 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
         return Some(list.chain(fixed).map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 20 {
-        // stage 20's draw code 0x33B6F0 in a VERSUS fight: the chunks it draws (ee: frames 1397..1900 of doa2draw's s3/e20
-        // run), kumite_doa2::stage::twenty placing the glows 48 / 50, the rails and the moon 58.
-        // shortcut: 72..81, 142..152, 158 and 159 (drawn only in the round's first 1.5 s, by 0x33DA60), the flyer 47 and
-        // the birds 67 are left out; upgrade with them
-        let list = (2..=40).chain([48, 50, 52, 54, 56, 58, 59, 61, 62, 63, 65, 66]).chain(68..=71).chain(82..=89);
-        let list = list.chain([91, 92, 94, 95]).chain(99..=103).chain([106, 107, 109, 110]).chain(114..=117);
-        let list = list.chain([119, 120]).chain(125..=130).chain(135..=141).chain(153..=157).chain([160]);
+        // stage 20's draw code 0x33B6F0 in a VERSUS fight: every chunk it draws in place (ee: a match of two CPUs, each
+        // chunk by its record's address; the far ones 68..81 and 135..160 left out only behind the camera), and those
+        // ok_doa2_pak_builder's stage::twenty places: the glows 48 / 50, the rails 59..66 and the moon 58.
+        // shortcut: the flyer 47, the birds 67 and what breaks the rails throws (161..186) are left out; upgrade with them
+        let list = (2..=40).chain([48, 50, 52, 54, 56, 58, 59, 61, 62, 63, 65, 66]).chain(68..=89).chain([91, 92, 94, 95]);
+        let list = list.chain(97..=103).chain([106, 107, 108]).chain(111..=117).chain([119, 120, 121, 124]).chain(127..=130).chain(135..=160);
         return Some(list.map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
     }
     if id == 8 {
@@ -583,9 +582,9 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     if id == 40 {
         // stage 40's draw code 0x363248 in a VERSUS fight (variant 0): the chunks it draws, all where the stage has them
         // (ee: frames 1397..1900 of doa2draw's s3/e40 run; not the other variant's 100, 102, 104, 106, 125, 133, 163, ..).
-        // shortcut: its choices by the camera and the variant [64E313] and 0x366938's turned copies of 18..23 (left out)
-        // are not ported; upgrade with an engine port of 0x363248
-        let mut list = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 24, 25, 26, 27, 28, 29, 32, 33, 34, 36, 37];
+        // 18..20, 22 and 23 are the clouds 0x366938 turns about the stage (ok_doa2_pak_builder's stage::forty).
+        // shortcut: its choices by the camera and the variant [64E313] are not ported; upgrade with an engine port of 0x363248
+        let mut list = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 32, 33, 34, 36, 37];
         list.extend((40..=48).chain([51, 52, 53, 55, 56]).chain(59..=67).chain([69, 70, 71, 72]).chain(74..=99).chain([101, 103, 105]));
         list.extend((107..=124).chain([127, 128, 129, 130, 131, 132, 135]).chain(137..=150).chain(152..=159).chain([161, 162, 166]).chain(167..=185));
         return Some(list.into_iter().map(|chunk| StageRecord { wall: 0, chunk, shown: true }).collect());
@@ -602,6 +601,18 @@ pub fn stage_lists(exe: &[u8], id: u32) -> Option<Vec<StageRecord>> {
     };
     let record = |r: u32| StageRecord { wall: m.rd32(r), chunk: m.rd16(r + 8), shown: m.rd8(r + 0xB) != 0 };
     Some(lists.iter().flat_map(|&(at, n)| (0..n).map(move |k| at + 0xC * k)).map(record).collect())
+}
+
+/// The chunks around their own origin that stage `id`'s draw code places and ok_doa2_pak_builder draws so (stage::placed),
+/// of the stages without a list in `stage_lists`: stage 21's fences and lamps (0x33EBA0..0x33ED10), stage 34's 161 (in
+/// place, in its middle), stage 41's banners, lanterns and flares (0x3692A0, 0x36803C, 0x36969C).
+fn placed_chunks(id: u32) -> &'static [usize] {
+    match id {
+        21 => &[104, 105, 106, 107],
+        34 => &[161],
+        41 => &[54, 55, 56, 57, 115, 122, 126],
+        _ => &[],
+    }
 }
 
 /// Stage `id`'s texture flip-books, read where its draw code reads them: (chunks, list). 0x30A380 moves each of a chunk's
@@ -684,7 +695,9 @@ pub(crate) fn stages_from(ctx: &Ctx, store: &crate::storage::Storage<'_>) -> Res
                 Some(out)
             });
             let is_local = |c: &crate::psp::Chunk| (c.sphere[0] * c.sphere[0] + c.sphere[2] * c.sphere[2]).sqrt() < 2.0 && c.sphere[3] < 10.0;
-            let fallback: Vec<&crate::psp::Chunk> = psp.chunks.iter().filter(|c| !is_local(c)).collect();
+            let id = name.strip_prefix("stage").and_then(|n| n.parse().ok());
+            let own = id.map_or(&[][..], placed_chunks);
+            let fallback: Vec<&crate::psp::Chunk> = psp.chunks.iter().filter(|c| !is_local(c) || own.contains(&c.index)).collect();
             // the chunks the stage's draw code draws (walls too: shown by the eye in the engine)
             let listed: Option<std::collections::BTreeSet<usize>> = exe.as_deref().zip(name.strip_prefix("stage").and_then(|n| n.parse().ok())).and_then(|(e, id)| stage_lists(e, id)).map(|l| l.iter().filter(|r| r.shown || r.wall != 0).map(|r| usize::from(r.chunk)).collect());
             let (world, source): (Vec<&crate::psp::Chunk>, &str) = match (&listed, &placed) {
