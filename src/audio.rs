@@ -89,6 +89,16 @@ pub fn decode_bank(hd: &[u8], bd: &[u8]) -> Result<Vec<(u32, Vec<i16>)>> {
     Ok(out)
 }
 
+/// The sample a PS-ADPCM sound that loops goes back to at its end (`decode_psadpcm`'s, `stop_at_end`): its last block
+/// marked 4 up to the end's, whose flags are 3. None: it stops (1, or the 7 that marks silence).
+pub fn loop_start(data: &[u8]) -> Option<usize> {
+    let flags = || data.chunks_exact(16).map(|b| b[1]);
+    let end = flags().position(|f| f & 1 != 0)?;
+    let last = flags().nth(end)?;
+    let start = flags().take(end + 1).enumerate().filter(|(_, f)| f & 4 != 0).last()?.0;
+    (last & 2 != 0 && last != 7).then_some(start * 28)
+}
+
 /// .int music: stereo PCM16, channels interleaved in 0x200-byte blocks.
 pub fn decode_int(data: &[u8], block: usize) -> Vec<i16> {
     let pair = block * 2;
@@ -118,4 +128,17 @@ pub fn to_ogg(wav: &Path, ogg: &Path) -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod loops {
+    #[test]
+    fn a_sound_loops_by_its_last_blocks_flags() {
+        let sound = |flags: &[u8]| flags.iter().flat_map(|&f| [&[0, f][..], &[0; 14]].concat()).collect::<Vec<u8>>();
+        assert_eq!(super::loop_start(&sound(&[0, 2, 6, 2, 3, 7])), Some(56));
+        // (most one-shots: a start marked, an end that does not repeat, a silent block that does)
+        assert_eq!(super::loop_start(&sound(&[0, 6, 2, 1, 7])), None);
+        assert_eq!(super::loop_start(&sound(&[4, 0, 7])), None);
+        assert_eq!(super::loop_start(&sound(&[0, 0])), None);
+    }
 }
