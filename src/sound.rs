@@ -13,7 +13,7 @@
 //! ```
 //! A key on (0x2B0928 / 0x2B0A88: note = id + 12 of program 0) plays its split's samples of velocity 127 at
 //! 2^((note + transpose + detune / 128 - base - sample detune / 128) / 12) of their rate, at split x sample volume.
-//! shortcut: the Japanese voices (0x5A4C68 / 0x5A4CD8), the stage banks (0x272970) and the pans are not exported.
+//! shortcut: the Japanese voices (0x5A4C68 / 0x5A4CD8) and the pans are not exported.
 
 use crate::gameplay::{Exe, Mem};
 use crate::rom::RomFile;
@@ -24,9 +24,11 @@ use std::path::Path;
 /// SLUS_200.71's tables: bank .bd / .hd file indices 0x5A47C0 / 0x5A49B8 (u32 per bank), the English voice bank per
 /// sound character 0x5A4CA0 (u16, 4 bytes apart), its sound id 0x5A5838 (u16), sound character per character
 /// 0x4F9F40, the English streams 0x5A4F10 (u16 file index, 0 ends), BGM file names 0x5A51C8 (47 pointers), BGM per
-/// character 0x4F08C8 and the VS rotation 0x4F0E28 (12).
-const TABLES: [(&str, [u32; 9]); 1] =
-    [("SLUS_200.71", [0x5A47C0, 0x5A49B8, 0x5A4CA0, 0x5A5838, 0x4F9F40, 0x5A4F10, 0x5A51C8, 0x4F08C8, 0x4F0E28])];
+/// character 0x4F08C8, the VS rotation 0x4F0E28 (12) and the cases of 0x272970 (a stage's bank) by the stage 0x621A40.
+const TABLES: [(&str, [u32; 10]); 1] = [(
+    "SLUS_200.71",
+    [0x5A47C0, 0x5A49B8, 0x5A4CA0, 0x5A5838, 0x4F9F40, 0x5A4F10, 0x5A51C8, 0x4F08C8, 0x4F0E28, 0x621A40],
+)];
 
 pub fn write(files: &Path, rom: &[RomFile], exe: &[u8], boot: &str, assets: &Path) -> Result<()> {
     write_from(&crate::storage::Storage::Gallery, files, rom, exe, boot, assets)
@@ -40,7 +42,7 @@ pub(crate) fn write_from(
     boot: &str,
     assets: &Path,
 ) -> Result<()> {
-    let Some(&(_, [bd_t, hd_t, voice_t, id_t, chr_t, stream_t, bgm_t, bgm_chr_t, vs_t])) =
+    let Some(&(_, [bd_t, hd_t, voice_t, id_t, chr_t, stream_t, bgm_t, bgm_chr_t, vs_t, stage_t])) =
         TABLES.iter().find(|t| t.0 == boot)
     else {
         return Ok(());
@@ -62,24 +64,40 @@ pub(crate) fn write_from(
         }
         Ok(())
     };
-    bank("fight_se1")?;
-    bank("fight_se2")?;
-    let mut voices = Map::new();
-    for chr in 0..32u32 {
-        let v = u32::from(e.byte(chr_t + chr).context("no sound character table")?);
-        let Some(idx) = e.u16(voice_t + 4 * v).filter(|&i| i != 0xFFFF) else { continue };
+    let named = |idx: u16| -> Result<String> {
         let file = |t: u32| -> Result<String> {
             let p = path(e.u32(t + 4 * u32::from(idx)).context("no bank table")?)?;
             Ok(p.trim_start_matches("sound/").trim_end_matches(".bd").trim_end_matches(".hd").to_string())
         };
         let (b, h) = (file(bd_t)?, file(hd_t)?);
         anyhow::ensure!(b == h, "bank {idx}: {b}.bd with {h}.hd");
+        Ok(b)
+    };
+    bank("fight_se1")?;
+    bank("fight_se2")?;
+    let mut voices = Map::new();
+    for chr in 0..32u32 {
+        let v = u32::from(e.byte(chr_t + chr).context("no sound character table")?);
+        let Some(idx) = e.u16(voice_t + 4 * v).filter(|&i| i != 0xFFFF) else { continue };
+        let b = named(idx)?;
         // (the extras' characters share character 0's entry: only the fighters' are kept)
         if v == 0 && chr != 0 {
             continue;
         }
         bank(&b)?;
         voices.insert(chr.to_string(), json!({"bank": b, "id": e.u16(id_t + 2 * v).context("no sound id table")?}));
+    }
+    // the stages' banks (their sounds' ids: 0x4000 + the note - 12): each case returns its bank's number (`jr $ra;
+    // addiu $v0, $zero, n`), -1 for none
+    let mut stages = Map::new();
+    for stage in 0..0x2Du32 {
+        let case = e.u32(stage_t + 4 * stage).and_then(|at| e.u32(at + 4)).context("no stage bank table")?;
+        anyhow::ensure!(case >> 16 == 0x2402, "stage {stage}'s bank: {case:08x}");
+        if case & 0xFFFF != 0xFFFF {
+            let b = named(case as u16)?;
+            bank(&b)?;
+            stages.insert(stage.to_string(), b.into());
+        }
     }
     // the streams: the English table and the announcer (sound/sys/)
     let mut streams = Vec::new();
@@ -114,14 +132,14 @@ pub(crate) fn write_from(
             store.write(&flac, ok_converter_common::psx::flac(&pcm)?)?;
         }
     }
-    let index = json!({"banks": banks, "voices": voices, "streams": streams, "files": vb, "bgm": bgm,
+    let index = json!({"banks": banks, "voices": voices, "stages": stages, "streams": streams, "files": vb, "bgm": bgm,
         "bgm_of_chr": bgm_of_chr, "vs_bgm": vs_bgm});
     store.write(out.join("sound.json"), serde_json::to_vec(&index)?)?;
     Ok(())
 }
 
 /// A bank's samples written (`bank/<name>/<vagi>.wav`) and program 0's key map: note -> its split's samples of
-/// velocity 127 with their speed and gain (the IECS layout: docs/formats/menu_ref.py hd_programs, SCEI's field order).
+/// velocity 127 with their speed, gain and, for one that loops, the seconds it goes back to (the IECS layout: docs/formats/menu_ref.py hd_programs, SCEI's field order).
 fn notes(store: &crate::storage::Storage<'_>, name: &str, hd: &[u8], bd: &[u8], out: &Path) -> Option<Value> {
     let u16_ = |o: usize| Some(u16::from_le_bytes([*hd.get(o)?, *hd.get(o + 1)?]));
     let u32_ = |o: usize| Some(u32::from_le_bytes(hd.get(o..o + 4)?.try_into().ok()?));
@@ -141,6 +159,7 @@ fn notes(store: &crate::storage::Storage<'_>, name: &str, hd: &[u8], bd: &[u8], 
         .collect::<Option<_>>()?;
     let dir = out.join("bank").join(name);
     let mut written = vec![false; vag.len()];
+    let mut loops = vec![None; vag.len()];
     let mut map = Map::new();
     let p = pi + *po.first()? as usize;
     let (sbo, n, sz) = (u32_(p)? as usize, usize::from(*hd.get(p + 4)?), usize::from(*hd.get(p + 5)?));
@@ -162,22 +181,25 @@ fn notes(store: &crate::storage::Storage<'_>, name: &str, hd: &[u8], bd: &[u8], 
             }
             if !*seen {
                 let end = vag.iter().map(|x| x.0).filter(|&e| e > off).min().unwrap_or(bd.len()).min(bd.len());
-                let pcm = crate::audio::decode_psadpcm(bd.get(off..end)?, true);
+                let data = bd.get(off..end)?;
+                *loops.get_mut(usize::from(v))? =
+                    crate::audio::loop_start(data).map(|s| s as f64 / f64::from(rate.max(1000)));
+                let pcm = crate::audio::decode_psadpcm(data, true);
                 crate::audio::write_wav_from(store, &dir.join(format!("{v}.wav")), &pcm, u32::from(rate.max(1000)), 1)
                     .ok()?;
                 *seen = true;
             }
-            layers.push((v, base, sdetune, svol));
+            layers.push((v, base, sdetune, svol, loops.get(usize::from(v)).copied().flatten()));
         }
         for note in lo..=hi {
             let l: Vec<Value> = layers
                 .iter()
-                .map(|&(v, base, sdetune, svol)| {
+                .map(|&(v, base, sdetune, svol, again)| {
                     let semis = f64::from(note) + f64::from(transpose) + f64::from(detune) / 128.0
                         - f64::from(base)
                         - f64::from(sdetune) / 128.0;
                     json!({"file": format!("bank/{name}/{v}.wav"), "speed": (semis / 12.0).exp2(),
-                        "gain": f64::from(vol) / 127.0 * f64::from(svol) / 127.0})
+                        "gain": f64::from(vol) / 127.0 * f64::from(svol) / 127.0, "loop": again})
                 })
                 .collect();
             if !l.is_empty() {
