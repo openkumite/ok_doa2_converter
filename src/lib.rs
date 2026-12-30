@@ -3,6 +3,7 @@
 //! (rustfmt skips them; their indexing of the disc's data panics on a bad disc, which `pack::convert` turns into an
 //! error).
 
+pub mod effects;
 pub mod gameplay;
 pub mod hud;
 pub mod pack;

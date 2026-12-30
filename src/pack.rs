@@ -17,6 +17,8 @@
 //!                                  {"stageNN": {"file", "ground"}} (`grounds`)
 //! assets/audio/                    the sound banks' samples, the streamed sounds, the VS music and sound.json
 //!                                  (`sound`)
+//! assets/effects/                  the frames of a dust (dust.png, 16 of a metre) and a puff (puff.png, 17 of 1.5
+//!                                  metres), side by side (`effects`)
 //! assets/hud/                      the fight HUD's pictures and sprite definitions (`hud`; USA only)
 //! ```
 //!
@@ -34,8 +36,8 @@ pub const FORMAT: i64 = 5;
 /// The folder of the files the game reads (its game root).
 pub const ASSETS: &str = "assets";
 
-/// The ROM_00.BIN members the pack is made from: the fighters, their motions, the stages, the sounds and the HUD.
-const NEEDED: [&str; 5] = ["dat/char/", "dat/stage/", "bin/", "sound/", "dat/sprite/game/"];
+/// The ROM_00.BIN members the pack is made from: the fighters, their motions, the stages, the effects, the sounds and the HUD.
+const NEEDED: [&str; 6] = ["dat/char/", "dat/stage/", "dat/efc/", "bin/", "sound/", "dat/sprite/game/"];
 
 /// The release (`character::RELEASES`) whose executable `SYSTEM.CNF`'s `BOOT2 = cdrom0:\SLUS_200.71;1` names; any
 /// other is refused (another release's addresses would read garbage).
@@ -107,6 +109,8 @@ pub fn convert_disc(image: &Disc, output: &dyn ok_converter_common::io::Vfs, log
     let gameplay = crate::gameplay::write_from(store, &ctx.src, &exe, boot, &assets)?;
     motions(store, &ctx.src, &assets, &gameplay)?;
     grounds(store, &ctx.src, &exe, boot, &assets)?;
+    log("[doa2] effects");
+    crate::effects::write_from(store, &ctx.src, &assets)?;
     log("[doa2] sounds and music");
     crate::sound::write_from(store, &ctx.src, &files, &exe, boot, &assets)?;
     if boot == GROUND.0 {
